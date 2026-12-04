@@ -33,6 +33,9 @@ Neither is in `go.mod` yet. Each is added by the first slice that imports it, an
 
 - Driver name `sqlite`. Pragmas go in the DSN as repeatable `_pragma=name(value)` parameters, for example `file:netwatch.db?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)`.
 - Source: https://pkg.go.dev/modernc.org/sqlite@v1.64.0
+- Verified by `internal/store` tests (2026-12-05): the DSN `file:<path>?_pragma=busy_timeout(N)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_txlock=immediate` takes effect on every pooled connection. Removing any one parameter makes a specific test fail.
+- Two driver behaviours the store works around: switching a new file to WAL returns SQLITE_BUSY at once instead of waiting on the busy timeout (so `Open` retries), and connection pragmas run without the caller's context.
+- Added to `go.mod` in the store slice with the owner's approval. It brings nine indirect modules, all pure Go.
 
 ### Dev tools, pinned as `tool` directives in `tools/go.mod`
 
@@ -64,4 +67,3 @@ gosec v2.30.0 links AI SDKs (`anthropic-sdk-go`, `openai-go`, `google.golang.org
 
 - Explicit Go 1.27 support statements for the four tools. All four build and run under 1.27.4 in the gate.
 - The full `mcp.ServerOptions` field list. Check it in the `internal/mcpserver` slice.
-- The exact `busy_timeout` and `journal_mode` pragma strings. The pattern follows the documented `_pragma=foreign_keys(1)` example. Slice 3 must assert both pragmas took effect with a test.
