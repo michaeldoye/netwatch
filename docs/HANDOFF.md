@@ -50,14 +50,14 @@ Each item is one slice. Use `/port-from-python <name>` for items 2 to 8.
 
 ## Open questions for the user
 
-- `.env.example` does not exist. Claude cannot write it: a Read deny rule in the user's permission settings covers `.env*`. Either create it by hand (variable names and defaults are listed in `docs/BRIEF.md`) or relax the rule for `.env.example`. Nothing is blocked on it until slice 2 wants to reference it.
-- Which DNS source, if any: Pi-hole or AdGuard Home. Blocks only slice 11.
-- Whether work-in-progress commits are acceptable at handoff, or only green commits. Until answered: green commits only.
-- No git remote is configured. The `gh` login on this machine is a work account (`michaeldo_backbase`). Ask before creating a remote or pushing.
+- `.env.example`: the owner approved it, but `Read(./.env.*)` in the deny list of `.claude/settings.json` (line 53) stops Claude writing it. The content is ready in `env.example` at the repository root (untracked). The owner runs `mv env.example .env.example`; then commit it.
+- Which DNS source, if any. Claude recommended AdGuard Home if nothing is running yet, otherwise whichever is already installed. Awaiting the owner's answer. Blocks only slice 11.
+- No git remote is configured. `gh` is now logged in as the personal account `michaeldoye`. Still ask before creating a remote or pushing.
+
+Answered 2026-12-05: work-in-progress commits are acceptable at handoff. Mark them `wip:` and record the failing output in this file.
 
 ## Unverified assumptions
 
-- `github.com/michaeldoye` is the owner's GitHub namespace (the owner chose the path; the account was not checked).
 - `modernc.org/sqlite` performs acceptably on a Raspberry Pi 4. Verify with a benchmark in slice 3.
 - The exact DSN pragma strings for `busy_timeout` and WAL (see 0001). Verify with a test in slice 3.
 - The full `mcp.ServerOptions` field list at SDK v1.9.0. Check in slice 6 with the `researcher` agent.
