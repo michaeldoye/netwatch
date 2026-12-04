@@ -52,7 +52,6 @@ Each item is one slice. Use `/port-from-python <name>` for items 2 to 8.
 
 ## Open questions for the user
 
-- `.claude/hooks/guard-files.sh` has an uncommitted edit that Claude did not make: line 23 changed from `.env.example)` to `..env.example)`. It makes the hook deny writes to `.env.example`. Claude left it alone and did not commit it. The owner should keep it deliberately or revert it with `git checkout .claude/hooks/guard-files.sh`.
 - Two low review findings were left as they are. Say if either should change: (a) the token check is a heuristic (32+ characters, 8+ distinct) with no deny-list of placeholder words such as "changeme"; (b) the ntfy URL may be plain `http` to any host, to allow a self-hosted server on the LAN.
 - No git remote is configured. `gh` is logged in as the personal account `michaeldoye`. Ask before creating a remote or pushing.
 
