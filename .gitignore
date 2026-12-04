@@ -1,0 +1,41 @@
+# Build output
+/bin/
+/dist/
+/netwatch-mcp
+/netwatch-collector
+*.test
+*.exe
+
+# Databases (SQLite and WAL sidecars)
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Secrets
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Coverage and profiles
+coverage.*
+*.out
+*.prof
+
+# Local harness state
+.claude/state/
+.claude/settings.local.json
+
+# Editor and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Harness distribution archive
+/netwatch-harness.zip
