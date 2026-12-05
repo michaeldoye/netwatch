@@ -9,6 +9,7 @@ linters:
     - bodyclose
     - contextcheck
     - errorlint
+    - forbidigo
     - gocritic
     - misspell
     - noctx
@@ -20,9 +21,37 @@ linters:
     - unconvert
     - unparam
   settings:
+    # Time is injected (internal/clock) so tests control it and never sleep.
+    # analyze-types matches the real package, so an import alias is no escape.
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^time\.Sleep$
+          pkg: ^time$
+          msg: "never sleep: wait with clock.Clock, or on a channel in a test"
+        - pattern: ^time\.(Now|Since|Until|After|AfterFunc|Tick|NewTimer|NewTicker)$
+          pkg: ^time$
+          msg: "direct clock access: take a clock.Clock instead"
+        # A fake clock in a binary would freeze time and turn every backoff
+        # into a hot loop.
+        - pattern: NewFake$
+          pkg: ^github\.com/michaeldoye/netwatch/internal/clock$
+          msg: "test-only clock: production code uses clock.System"
     nolintlint:
       require-explanation: true
       require-specific: true
+  exclusions:
+    rules:
+      # The one place that may touch the real clock.
+      - path: ^internal/clock/clock\.go$
+        linters:
+          - forbidigo
+      # Tests may time real work and bound a wait on a channel. They may not
+      # sleep: the time.Sleep rule above still applies to them.
+      - path: _test\.go$
+        linters:
+          - forbidigo
+        text: "direct clock access|test-only clock"
 
 formatters:
   enable:

@@ -22,6 +22,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/michaeldoye/netwatch/internal/clock"
+
 	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
 )
 
@@ -125,7 +127,6 @@ type Store struct {
 type options struct {
 	busyTimeout time.Duration
 	migrations  []string
-	wait        func(context.Context, time.Duration) error
 	jitter      func(time.Duration) time.Duration
 }
 
@@ -133,7 +134,6 @@ func defaultOptions() options {
 	return options{
 		busyTimeout: defaultBusyTimeout,
 		migrations:  migrations,
-		wait:        waitFor,
 		jitter:      randomUpTo,
 	}
 }
@@ -157,7 +157,7 @@ const (
 // retryBusy runs fn until it succeeds, fails with something other than
 // ErrBusy, runs out of attempts, or the context ends. Waits grow
 // exponentially with jitter and are capped.
-func retryBusy(ctx context.Context, opts options, fn func() error) error {
+func retryBusy(ctx context.Context, clk clock.Clock, opts options, fn func() error) error {
 	base := firstRetryWait
 	var err error
 	for attempt := 1; ; attempt++ {
@@ -165,22 +165,10 @@ func retryBusy(ctx context.Context, opts options, fn func() error) error {
 			return err
 		}
 		wait := min(base+opts.jitter(base/retryJitterShare), maxRetryWait)
-		if waitErr := opts.wait(ctx, wait); waitErr != nil {
+		if waitErr := clk.Wait(ctx, wait); waitErr != nil {
 			return fmt.Errorf("%w (last attempt: %w)", waitErr, err)
 		}
 		base = min(base*retryWaitFactor, maxRetryWait)
-	}
-}
-
-// waitFor blocks for d or until the context ends, whichever is first.
-func waitFor(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
 	}
 }
 
@@ -193,7 +181,9 @@ func randomUpTo(limit time.Duration) time.Duration {
 }
 
 // Open opens the database at path, creating it if needed, and brings its
-// schema up to date. now supplies the time recorded against each migration.
+// schema up to date. clk supplies the time recorded against each migration and
+// the waits between retries. It must not be nil: Open rejects a nil interface,
+// and a nil pointer inside one is a programming error that panics on first use.
 //
 // The connection always uses WAL, a busy timeout and foreign keys, and write
 // transactions take their lock when they begin. Open is safe to call from the
@@ -206,12 +196,12 @@ func randomUpTo(limit time.Duration) time.Duration {
 // connection without a context, so if another process holds an exclusive lock
 // on a database that is not yet in WAL mode, Open can block for up to the busy
 // timeout (10 seconds) before it notices ctx.
-func Open(ctx context.Context, path string, now func() time.Time) (*Store, error) {
-	return open(ctx, path, now, defaultOptions())
+func Open(ctx context.Context, path string, clk clock.Clock) (*Store, error) {
+	return open(ctx, path, clk, defaultOptions())
 }
 
-func open(ctx context.Context, path string, now func() time.Time, opts options) (*Store, error) {
-	if now == nil {
+func open(ctx context.Context, path string, clk clock.Clock, opts options) (*Store, error) {
+	if clk == nil {
 		return nil, errors.New("open store: a clock is required")
 	}
 	if err := validatePath(path); err != nil {
@@ -242,8 +232,8 @@ func open(ctx context.Context, path string, now func() time.Time, opts options) 
 	// Each attempt is self-contained: a connection whose setup failed is
 	// discarded by the driver, and migrate re-reads the version inside its own
 	// transaction, so a retry can never apply a migration twice.
-	err = retryBusy(ctx, opts, func() error {
-		return classify(s.prepare(ctx, now, opts.migrations))
+	err = retryBusy(ctx, clk, opts, func() error {
+		return classify(s.prepare(ctx, clk, opts.migrations))
 	})
 	if err != nil {
 		// The setup error is the one worth reporting.
@@ -344,7 +334,7 @@ func tighten(f *os.File) error {
 }
 
 // prepare checks the connection really is in WAL mode and applies migrations.
-func (s *Store) prepare(ctx context.Context, now func() time.Time, ms []string) error {
+func (s *Store) prepare(ctx context.Context, clk clock.Clock, ms []string) error {
 	var mode string
 	if err := s.db.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&mode); err != nil {
 		return fmt.Errorf("check journal mode: %w", err)
@@ -352,14 +342,14 @@ func (s *Store) prepare(ctx context.Context, now func() time.Time, ms []string) 
 	if mode != "wal" {
 		return fmt.Errorf("journal mode is %q, want wal", mode)
 	}
-	return s.migrate(ctx, now, ms)
+	return s.migrate(ctx, clk, ms)
 }
 
 // migrate applies every pending migration in one transaction, so a crash or a
 // failure leaves the schema exactly as it was. The transaction takes the write
 // lock when it begins, so two processes starting together cannot both apply
 // the same migration: the second waits, then finds nothing to do.
-func (s *Store) migrate(ctx context.Context, now func() time.Time, ms []string) (err error) {
+func (s *Store) migrate(ctx context.Context, clk clock.Clock, ms []string) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin migration: %w", err)
@@ -397,7 +387,7 @@ CREATE TABLE IF NOT EXISTS schema_version (
 			return fmt.Errorf("apply migration %d: %w", version, err)
 		}
 		if _, err = tx.ExecContext(ctx,
-			`INSERT INTO schema_version (version, applied_at) VALUES (?, ?)`, version, now().Unix()); err != nil {
+			`INSERT INTO schema_version (version, applied_at) VALUES (?, ?)`, version, clk.Now().Unix()); err != nil {
 			return fmt.Errorf("record migration %d: %w", version, err)
 		}
 	}

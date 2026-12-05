@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/michaeldoye/netwatch/internal/clock"
 )
 
 // prototypeSchema is the schema reference/netwatch_mcp.py creates, verbatim.
@@ -69,7 +71,30 @@ CREATE TABLE IF NOT EXISTS actions (
 
 var fixedTime = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
-func fixedNow() time.Time { return fixedTime }
+// fixedClock returns a clock that reads fixedTime and never blocks.
+func fixedClock() *clock.Fake { return clock.NewFake(fixedTime) }
+
+// scriptedClock is a clock whose behaviour a test supplies. A function left
+// nil behaves like the fixed clock: the time is fixedTime and a wait returns
+// at once.
+type scriptedClock struct {
+	now  func() time.Time
+	wait func(context.Context, time.Duration) error
+}
+
+func (c scriptedClock) Now() time.Time {
+	if c.now == nil {
+		return fixedTime
+	}
+	return c.now()
+}
+
+func (c scriptedClock) Wait(ctx context.Context, d time.Duration) error {
+	if c.wait == nil {
+		return ctx.Err()
+	}
+	return c.wait(ctx, d)
+}
 
 func testCtx(t *testing.T) context.Context {
 	t.Helper()
@@ -85,7 +110,7 @@ func dbPath(t *testing.T) string {
 
 func mustOpen(t *testing.T, path string) *Store {
 	t.Helper()
-	s, err := Open(testCtx(t), path, fixedNow)
+	s, err := Open(testCtx(t), path, fixedClock())
 	if err != nil {
 		t.Fatalf("Open(%q): unexpected error: %v", path, err)
 	}
@@ -237,7 +262,7 @@ func TestOpenTwiceKeepsDataAndVersion(t *testing.T) {
 	ctx := testCtx(t)
 	path := dbPath(t)
 
-	first, err := Open(ctx, path, fixedNow)
+	first, err := Open(ctx, path, fixedClock())
 	if err != nil {
 		t.Fatalf("first Open: %v", err)
 	}
@@ -321,7 +346,7 @@ func openAt(t *testing.T, path string, ms []string) (*Store, error) {
 	t.Helper()
 	opts := defaultOptions()
 	opts.migrations = ms
-	return open(testCtx(t), path, fixedNow, opts)
+	return open(testCtx(t), path, fixedClock(), opts)
 }
 
 func TestMigratesFromPreviousVersion(t *testing.T) {
@@ -405,7 +430,7 @@ func TestRefusesNewerSchema(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	old, err := Open(testCtx(t), path, fixedNow)
+	old, err := Open(testCtx(t), path, fixedClock())
 	if err == nil {
 		_ = old.Close()
 		t.Fatal("Open on a database newer than the binary: want an error, got nil")
@@ -427,7 +452,7 @@ func TestConcurrentFirstOpen(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range openers {
 		wg.Go(func() {
-			stores[i], errs[i] = Open(ctx, path, fixedNow)
+			stores[i], errs[i] = Open(ctx, path, fixedClock())
 		})
 	}
 	wg.Wait()
@@ -454,7 +479,7 @@ func TestWriteTransactionsLockImmediately(t *testing.T) {
 	ctx := testCtx(t)
 	path := dbPath(t)
 
-	s, err := open(ctx, path, fixedNow, quickOptions())
+	s, err := open(ctx, path, fixedClock(), quickOptions())
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -499,7 +524,7 @@ func TestOpenRejectsUnsafePaths(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			s, err := Open(testCtx(t), tt.path, fixedNow)
+			s, err := Open(testCtx(t), tt.path, fixedClock())
 			if err == nil {
 				_ = s.Close()
 				t.Fatalf("Open(%q): want an error, got nil", tt.path)
@@ -536,7 +561,7 @@ func TestOpenFailsCleanly(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			s, err := Open(testCtx(t), tt.path, fixedNow)
+			s, err := Open(testCtx(t), tt.path, fixedClock())
 			if err == nil {
 				_ = s.Close()
 				t.Fatalf("Open(%q): want an error, got nil", tt.path)
@@ -560,7 +585,7 @@ func TestOpenHonoursCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	s, err := Open(ctx, path, fixedNow)
+	s, err := Open(ctx, path, fixedClock())
 	if err == nil {
 		_ = s.Close()
 		t.Fatal("Open with a cancelled context: want an error, got nil")
@@ -599,7 +624,7 @@ func TestNewDatabaseIsOwnerOnly(t *testing.T) {
 
 func TestCloseIsIdempotentAndFinal(t *testing.T) {
 	t.Parallel()
-	s, err := Open(testCtx(t), dbPath(t), fixedNow)
+	s, err := Open(testCtx(t), dbPath(t), fixedClock())
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -690,7 +715,7 @@ func TestOpenRefusesSymlink(t *testing.T) {
 		t.Fatalf("create symlink: %v", err)
 	}
 
-	s, err := Open(testCtx(t), link, fixedNow)
+	s, err := Open(testCtx(t), link, fixedClock())
 	if err == nil {
 		_ = s.Close()
 		t.Fatal("Open through a symlink: want an error, got nil")
@@ -717,7 +742,7 @@ func TestOpenWhileLockedFailsCleanly(t *testing.T) {
 		t.Fatalf("take the write lock: %v", err)
 	}
 
-	s, err := open(ctx, path, fixedNow, quickOptions())
+	s, err := open(ctx, path, fixedClock(), quickOptions())
 	if err == nil {
 		_ = s.Close()
 		t.Fatal("open while another process holds the write lock: want an error, got nil")
@@ -748,10 +773,10 @@ func TestCancelDuringMigrationRollsBack(t *testing.T) {
 	ctx, cancel := context.WithCancel(testCtx(t))
 	// The clock is read after the migration's statements ran and before the
 	// version row is written: cancelling here is cancelling mid-migration.
-	cancelling := func() time.Time {
+	cancelling := scriptedClock{now: func() time.Time {
 		cancel()
 		return fixedTime
-	}
+	}}
 
 	s, err := Open(ctx, path, cancelling)
 	if err == nil {
@@ -849,11 +874,10 @@ func FuzzValidatePath(f *testing.F) {
 	})
 }
 
-// quickOptions gives up on a lock quickly and never waits between retries.
+// quickOptions gives up on a lock quickly.
 func quickOptions() options {
 	opts := defaultOptions()
 	opts.busyTimeout = 20 * time.Millisecond
-	opts.wait = func(context.Context, time.Duration) error { return nil }
 	return opts
 }
 
@@ -879,16 +903,12 @@ func TestRetryBusy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var waits []time.Duration
+			clk := fixedClock()
 			opts := defaultOptions()
-			opts.wait = func(_ context.Context, d time.Duration) error {
-				waits = append(waits, d)
-				return nil
-			}
 			opts.jitter = func(limit time.Duration) time.Duration { return limit }
 
 			calls := 0
-			err := retryBusy(context.Background(), opts, func() error {
+			err := retryBusy(context.Background(), clk, opts, func() error {
 				calls++
 				if calls <= tt.failures {
 					return tt.failWith
@@ -901,6 +921,7 @@ func TestRetryBusy(t *testing.T) {
 			if calls != tt.wantCalls {
 				t.Errorf("fn called %d time(s), want %d", calls, tt.wantCalls)
 			}
+			waits := clk.Waits()
 			if len(waits) != tt.wantWaits {
 				t.Fatalf("waited %d time(s), want %d", len(waits), tt.wantWaits)
 			}
@@ -918,31 +939,53 @@ func TestRetryBusy(t *testing.T) {
 
 func TestRetryBusyStopsWhenContextEnds(t *testing.T) {
 	t.Parallel()
-	opts := defaultOptions()
-	opts.wait = func(context.Context, time.Duration) error { return context.Canceled }
+	tests := []struct {
+		name string
+		// clk builds the clock; cancel ends the context retryBusy runs under.
+		clk func(cancel context.CancelFunc) clock.Clock
+		// cancelFirst ends the context before retryBusy is called.
+		cancelFirst bool
+	}{
+		{
+			name:        "already ended before the first attempt",
+			clk:         func(context.CancelFunc) clock.Clock { return fixedClock() },
+			cancelFirst: true,
+		},
+		{
+			name: "ends during the backoff",
+			clk: func(cancel context.CancelFunc) clock.Clock {
+				return scriptedClock{wait: func(ctx context.Context, _ time.Duration) error {
+					cancel()
+					return ctx.Err()
+				}}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			clk := tt.clk(cancel)
+			if tt.cancelFirst {
+				cancel()
+			}
 
-	calls := 0
-	err := retryBusy(context.Background(), opts, func() error {
-		calls++
-		return fmt.Errorf("%w: locked", ErrBusy)
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("retryBusy error = %v, want context.Canceled", err)
-	}
-	if calls != 1 {
-		t.Errorf("fn called %d time(s) after the context ended, want 1", calls)
-	}
-}
-
-func TestWaitReturnsEarlyWhenContextEnds(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := waitFor(ctx, time.Hour); !errors.Is(err, context.Canceled) {
-		t.Errorf("waitFor on a cancelled context = %v, want context.Canceled", err)
-	}
-	if err := waitFor(context.Background(), time.Nanosecond); err != nil {
-		t.Errorf("waitFor(1ns) = %v, want nil", err)
+			calls := 0
+			err := retryBusy(ctx, clk, defaultOptions(), func() error {
+				calls++
+				return fmt.Errorf("%w: locked", ErrBusy)
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("retryBusy error = %v, want it to wrap context.Canceled", err)
+			}
+			if !errors.Is(err, ErrBusy) {
+				t.Errorf("retryBusy error = %v, want it to keep the last attempt's ErrBusy", err)
+			}
+			if calls != 1 {
+				t.Errorf("fn called %d time(s) after the context ended, want 1", calls)
+			}
+		})
 	}
 }
 
@@ -967,7 +1010,9 @@ func TestOpenStopsAtDeadlineWhileLocked(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	begun := time.Now()
-	s, err := Open(ctx, path, fixedNow)
+	// The real clock: this is the test that proves Open's retry wait is wired
+	// to the caller's context end to end.
+	s, err := Open(ctx, path, clock.System{})
 	elapsed := time.Since(begun)
 	if err == nil {
 		_ = s.Close()
@@ -999,7 +1044,7 @@ func TestHelperOpen(t *testing.T) {
 	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
 		t.Fatalf("helper: wait for the start signal: %v", err)
 	}
-	s, err := Open(testCtx(t), path, fixedNow)
+	s, err := Open(testCtx(t), path, fixedClock())
 	if err != nil {
 		t.Fatalf("helper Open: %v", err)
 	}
