@@ -8,7 +8,13 @@ Continue slice 5 with `uptime_summary`, using `/port-from-python uptime_summary`
 
 ## In progress
 
-No code in progress. One file is modified in the working tree and deliberately left out of every commit: `.env.example`. Claude did not change it and cannot read it (`.env*` is denied). Reviewers report that it sets `NETWATCH_TOKEN` to a 64-hex value; the rules say it holds names, never values. The owner said on 2026-12-05 they will revert it. Never `git add -A` while it is modified.
+Slice 5, `uptime_summary` (store half), uncommitted, waiting on the three reviewers (launched, not yet reported):
+
+- `internal/store/uptime.go` (new): `(*Store).UptimeSummary(ctx, window) (targets, truncated, err)`, `TargetUptime`, `MaxTargets` (200). Done and tested.
+- `internal/store/uptime_test.go` (new).
+- Missing: review findings, gate, commit, then set the Next action to `dns_summary`. Full gate with `--fuzz` passed on this tree (96.2% total).
+
+Also: one file is modified in the working tree and deliberately left out of every commit: `.env.example`. Claude did not change it and cannot read it (`.env*` is denied). Reviewers report that it sets `NETWATCH_TOKEN` to a 64-hex value; the rules say it holds names, never values. The owner said on 2026-12-05 they will revert it. Never `git add -A` while it is modified.
 
 Failing right now:
 
