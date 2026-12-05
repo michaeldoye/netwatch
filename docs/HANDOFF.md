@@ -1,10 +1,10 @@
 # Handoff
 
-Written: 2026-12-05 by Claude Code. Branch: `main`. Last code commit: `0dfb658 feat(store): summarise DNS queries per network and per device`; this file was committed after it.
+Written: 2026-12-05 by Claude Code. Branch: `main`. Last code commit: `feat(tools): add the tool layer and list_devices`; this file was committed after it.
 
 ## Next action
 
-Start the tool layer with the `add-mcp-tool` skill, one tool per slice, beginning with `list_devices` in a new `internal/tools`. Before any SDK call, ask the `researcher` agent for the tool-handler API of the official Go MCP SDK at the pinned version (`docs/decisions/0001-stack.md`): nothing in the repository uses the SDK yet. If the SDK shape is not needed to write pure logic, write `internal/tools/list_devices.go` as a function over a small store interface, test first: status argument through `store.ParseDeviceStatus`, result with `truncated`, a byte budget tested on the marshalled worst case, and fixed agent-facing errors. Done means the full gate is green and the three reviewers have no blockers. The requirements every tool owes are in Queue item 5.
+Add the `get_device` tool with the `add-mcp-tool` skill, copying the shape of `internal/tools/list_devices.go` and its tests. Write the spec as a new section of `docs/decisions/0006-tool-layer.md` first. Then, test first, in `internal/tools/get_device.go`: add `GetDevice(ctx, netid.MAC) (store.DeviceDetail, error)` to the `tools.Store` interface and the fake; `GetDeviceArgs{MAC string}` parsed with `netid.ParseMAC` before the store is reached (fixed message for a bad MAC that does not echo it; decide the wording against the prototype's `not a MAC address` and `unknown device`); map `store.ErrDeviceNotFound` to a fixed message in the tool, not in `fail`. The result has untrusted strings outside its lists (the device header) and two lists (ports, events), so `fitRows` alone does not bound it: budget the header and both lists and test the whole encoded result on a hostile worst case. Pass `PortsTruncated` and `EventsTruncated` on. Fuzz the MAC argument through the tool. Done means the full gate is green and the three reviewers have no blockers.
 
 ## In progress
 
@@ -20,8 +20,8 @@ nothing failing
 
 - Quick gate: pass (verified this session)
 - Full gate: pass (verified this session, on the committed tree)
-- Coverage: 96.2% total (`buildinfo`, `clock`, `config`, `netid` 100%, `store` 93.8%)
-- Fuzz gate (`check.sh --fuzz`): pass, fifteen targets: seven in `config`, two in `netid`, six in `store` (verified this session)
+- Coverage: 96.5% total (`buildinfo`, `clock`, `config`, `netid`, `tools` 100%, `store` 93.8%)
+- Fuzz gate (`check.sh --fuzz`): pass, sixteen targets: seven in `config`, two in `netid`, six in `store`, one in `tools` (verified this session)
 
 ## Done
 
@@ -31,13 +31,14 @@ nothing failing
 - `internal/netid` and `internal/clock`: `ParseMAC`, `ParsePrivateAddr`, `Clock` with `System` and `Fake` (`0003-validated-types-and-clock.md`).
 - All five read queries, store half (`0005-read-queries.md` holds their shared rules): `ListDevices(ctx, status)`, `GetDevice(ctx, mac)`, `RecentEvents(ctx, window, typ)`, `UptimeSummary(ctx, window)`, `DNSSummary(ctx, window, top)` and `DeviceDNSSummary(ctx, window, mac, top)`. Helpers for the tool layer: `ParseDeviceStatus`, `ParseEventType` (`EventAny` means no filter), `WindowFromHours`, `ClampTop`. Sentinels: `ErrDeviceNotFound`, `ErrInvalidStatus`, `ErrInvalidEventType`, `netid.ErrInvalidMAC`.
 - `dns_summary` was reviewed by all three reviewers (no blockers). Fixed after review: domains merged regardless of case and trailing dot, a `Truncated` flag, the empty-name case, an expired-deadline test. New tests confirmed to fail against mutated code. Reviewers not re-run after the fixes.
+- `internal/tools` (`0006-tool-layer.md` holds the rules every tool keeps): `tools.New(tools.Config{Store, Log, Timeout})`, `*tools.AgentError`, `(*Tools).fail`, `fitRows`, `MaxResultBytes`, and the first tool, `(*Tools).ListDevices(ctx, ListDevicesArgs)`. Not registered with the SDK yet. Reviewed by all three reviewers; the blocker (an untested encode-failure branch) and every should-fix and medium finding fixed, new tests confirmed to fail against mutated code; reviewers not re-run after the fixes.
 
 ## Queue
 
 Each item is one or more slices. Use `/port-from-python <name>` for prototype behaviour and `/add-mcp-tool` for tools.
 
-5. Tool layer (`internal/tools`) for the five read tools. Every tool owes: a byte budget on the result, tested on the marshalled worst case (`encoding/json` turns `<`, `>`, `&` into six bytes, so 200 hostile rows can reach about 900 KB); `truncated` passed on to the agent; fixed agent-facing messages, never the wrapped SQLite errors the store returns (map only `ErrDeviceNotFound`, `ErrInvalidMAC`, `ErrInvalidStatus`, `ErrInvalidEventType` and `ErrBusy`; do not retry `ErrBusy`); a context with a deadline on every store call. `Event.MAC` and `Device.MAC` are stored text: re-parse with `netid.ParseMAC` before using one as an argument. For `dns_summary` also: an absent `mac` calls `DNSSummary`, never a zero MAC; a deadline error becomes a deliberate "window too large, try fewer hours" message with no retry; at most one or two summaries run at once (test with a store fake that blocks until the context ends). The severity enum arrives with `send_alert`. Then a benchmark of the read queries for the Pi, which decides the `(mac, ts)` index on `dns_queries` (`0005`).
-6. `internal/mcpserver`: transport, bearer auth (use `config.Secret.Equal`; re-assert `Token.IsSet()` at construction), Host allowlist, timeouts, graceful shutdown. Must include a test that sends a hostile `Host` header to every route, with and without a valid token, because the SDK's own localhost protection is disabled (see 0001).
+5. The four remaining read tools in `internal/tools`, one slice each, under the rules in 0006: `get_device` (next action), `recent_events` (`ParseEventType`, absent type is `EventAny`; `WindowFromHours`), `uptime_summary`, `dns_summary`. `Event.MAC` and `Device.MAC` are stored text: re-parse with `netid.ParseMAC` before using one as an argument. For `dns_summary`: an absent `mac` calls `DNSSummary`, never a zero MAC; `ClampTop`; pass `Truncated` on; the timeout message should tell the agent to try fewer hours; at most one or two summaries run at once (test with a store fake that blocks until the context ends). The severity enum arrives with `send_alert`. Then a benchmark of the read queries for the Pi, which decides the `(mac, ts)` index on `dns_queries` (`0005`).
+6. `internal/mcpserver`: transport, bearer auth (use `config.Secret.Equal`; re-assert `Token.IsSet()` at construction), Host allowlist, timeouts, graceful shutdown. Must include a test that sends a hostile `Host` header to every route, with and without a valid token, because the SDK's own localhost protection is disabled (see 0001). Owed to the tool layer (0006): register each tool and its JSON schema; reject unknown argument fields; show only the text of a `*tools.AgentError` and replace any other error with `internal error`; recover a panic in a tool (test with a store fake that panics); test the bytes really sent against `tools.MaxResultBytes` (text content may double them, an indenting encoder breaks the bound); decide whether repeated failure log lines need a rate bound (one ERROR line per failed call today).
 7. Acting tools (add an `actions_ts` index in a new migration for the rate-limit queries, and assert in a test that `store.MinRetention` and pruning can never affect a rate-limit window): `label_device`, then `send_alert` (`alert.Notifier`), then `rescan_host` (`scan.Runner`, nmap XML fixtures). The runner takes `PrivateAddr.Addr()` and refuses `!IsValid()` in the one function that builds argv, with a test that `PrivateAddr{}` never reaches exec. `internal/alert` needs a test that a failed request never logs or returns the raw `*url.Error`: it embeds the full ntfy URL, and the topic is a secret.
 8. `cmd/netwatch-mcp`: wiring (`clock.System{}`), health endpoint, structured logs. First real user of `internal/buildinfo`.
 9. Collector: arp-scan loop writing `devices` and `events`. It must bound the `devices` table (never pruned; a host answering ARP from many spoofed MACs grows it and crowds real devices out of the 200-row list) and store only MACs that pass `netid.ParseMAC`, in the form `MAC.String()` gives. It must also bound the events one MAC can write per interval. It calls `Prune` under the rules in 0004 and stamps every row from the clock, never from network data. Decide here whether all-zero, broadcast and multicast MACs are recorded, and whether `Wait`-based loop drift is acceptable or `Clock` needs a ticker.
@@ -48,6 +49,7 @@ Each item is one or more slices. Use `/port-from-python <name>` for prototype be
 
 ## Open questions for the user
 
+- Tool limits are Claude's proposal, in use but not confirmed: 15 seconds per tool call (`tools.DefaultTimeout`) and 256 KiB per encoded result (`tools.MaxResultBytes`).
 - Retention periods are Claude's proposal, in use but not confirmed: `events` 90 days, `checks` 30, `dns_queries` 14 (`store.DefaultRetention`).
 - `rescan_host` on the subnet's network or broadcast address is accepted today, as in the prototype. The security review suggests rejecting both for prefixes shorter than /31.
 - Package name `netid` was used without confirmation. Cheap to rename now.
@@ -93,6 +95,6 @@ Answered 2026-12-05: `actions` is never pruned; one `Prune` call removes at most
 
 ## Pointers
 
-- Decisions: `docs/decisions/` (0005 is the contract the tool layer builds on)
+- Decisions: `docs/decisions/` (0005 is the contract the tool layer builds on, 0006 the rules every tool keeps)
 - Background: `docs/BRIEF.md`
 - Prototypes: `reference/README.md`
