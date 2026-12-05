@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/michaeldoye/netwatch/internal/netid"
 	"github.com/michaeldoye/netwatch/internal/store"
 )
 
@@ -45,6 +46,7 @@ const (
 // Store is what the tools read from. *store.Store provides it.
 type Store interface {
 	ListDevices(ctx context.Context, status store.DeviceStatus) (devices []store.Device, truncated bool, err error)
+	GetDevice(ctx context.Context, mac netid.MAC) (store.DeviceDetail, error)
 }
 
 // Config is what the tools are built from.
@@ -144,22 +146,30 @@ func capped(s string, limit int) string {
 // The brackets of the array are not counted: they are part of the envelope.
 // The rows kept are never nil when err is nil, so they encode as an array.
 func fitRows[T any](rows []T, budget int) (kept []T, cut bool, err error) {
+	kept, _, cut, err = fitRowsUsed(rows, budget)
+	return kept, cut, err
+}
+
+// fitRowsUsed is fitRows for a result with more than one list: it also
+// reports how many bytes of the budget the rows kept take, so the caller can
+// give the rest to the next list.
+func fitRowsUsed[T any](rows []T, budget int) (kept []T, used int, cut bool, err error) {
 	if rows == nil {
 		rows = []T{}
 	}
-	used := 0
 	for i := range rows {
 		encoded, err := json.Marshal(rows[i])
 		if err != nil {
-			return nil, false, err
+			return nil, 0, false, err
 		}
-		used += len(encoded)
+		size := len(encoded)
 		if i > 0 {
-			used++ // the comma before this row.
+			size++ // the comma before this row.
 		}
-		if used > budget {
-			return rows[:i], true, nil
+		if used+size > budget {
+			return rows[:i], used, true, nil
 		}
+		used += size
 	}
-	return rows, false, nil
+	return rows, used, false, nil
 }

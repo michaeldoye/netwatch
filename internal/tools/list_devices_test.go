@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/michaeldoye/netwatch/internal/clock"
+	"github.com/michaeldoye/netwatch/internal/netid"
 	"github.com/michaeldoye/netwatch/internal/store"
 )
 
@@ -29,6 +30,25 @@ type fakeStore struct {
 	mu          sync.Mutex
 	statuses    []store.DeviceStatus
 	listDevices func(ctx context.Context, status store.DeviceStatus) ([]store.Device, bool, error)
+	macs        []netid.MAC
+	getDevice   func(ctx context.Context, mac netid.MAC) (store.DeviceDetail, error)
+}
+
+func (f *fakeStore) GetDevice(ctx context.Context, mac netid.MAC) (store.DeviceDetail, error) {
+	f.mu.Lock()
+	f.macs = append(f.macs, mac)
+	f.mu.Unlock()
+	if f.getDevice == nil {
+		return store.DeviceDetail{Ports: []store.Port{}, Events: []store.DeviceEvent{}}, nil
+	}
+	return f.getDevice(ctx, mac)
+}
+
+// macCalls returns the MACs GetDevice was asked for, in order.
+func (f *fakeStore) macCalls() []netid.MAC {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]netid.MAC(nil), f.macs...)
 }
 
 func (f *fakeStore) ListDevices(ctx context.Context, status store.DeviceStatus) ([]store.Device, bool, error) {
@@ -672,6 +692,18 @@ func TestFitRows(t *testing.T) {
 				t.Errorf("fitRows(%v, %d) kept rows that encode to %d bytes", tt.rows, tt.budget, len(encoded))
 			}
 		})
+	}
+	// The bytes reported as used are exactly what the rows kept encode to,
+	// so a second list can be given the rest of a budget.
+	for budget := -1; budget <= 15; budget++ {
+		got, used, cut, err := fitRowsUsed(rows, budget)
+		encoded, _ := json.Marshal(got)
+		if err != nil || used != len(encoded)-len("[]") || used > max(budget, 0) || cut != (len(got) < len(rows)) {
+			t.Errorf("fitRowsUsed(%v, %d) kept %v, used %d, cut %t, %v, want used to be the %d bytes kept", rows, budget, got, used, cut, err, len(encoded)-2)
+		}
+	}
+	if got, used, cut, err := fitRowsUsed([]chan int{make(chan int)}, 100); err == nil || got != nil || cut || used != 0 {
+		t.Errorf("fitRowsUsed of a value that cannot be encoded = %v, %d, %t, %v, want only an error", got, used, cut, err)
 	}
 	if got, cut, err := fitRows([]chan int{make(chan int)}, 100); err == nil || got != nil || cut {
 		t.Errorf("fitRows of a value that cannot be encoded = %v, %t, %v, want only an error", got, cut, err)
