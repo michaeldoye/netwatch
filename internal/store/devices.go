@@ -189,12 +189,17 @@ func (s *Store) ListDevices(ctx context.Context, status DeviceStatus) (devices [
 	return devices, false, nil
 }
 
-func scanDevice(rows *sql.Rows) (Device, error) {
+// rowScanner is the part of *sql.Rows and *sql.Row that reads one row.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanDevice(row rowScanner) (Device, error) {
 	var (
 		mac, ip, hostname, vendor, label sql.NullString
 		trusted, firstSeen, lastSeen     sql.NullInt64
 	)
-	if err := rows.Scan(&mac, &ip, &hostname, &vendor, &label, &trusted, &firstSeen, &lastSeen); err != nil {
+	if err := row.Scan(&mac, &ip, &hostname, &vendor, &label, &trusted, &firstSeen, &lastSeen); err != nil {
 		return Device{}, err
 	}
 	return Device{

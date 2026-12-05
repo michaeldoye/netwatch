@@ -116,6 +116,9 @@ CREATE TABLE IF NOT EXISTS actions (
     detail TEXT
 );
 `,
+	// 2: finds one device's events without reading the whole table. A device
+	// that floods events must not slow every lookup of every other device.
+	`CREATE INDEX IF NOT EXISTS events_mac_ts ON events (mac, ts)`,
 }
 
 // Store is an open Netwatch database. Create one with Open and release it
@@ -125,6 +128,10 @@ type Store struct {
 	clk             clock.Clock
 	pruneBatch      int
 	pruneMaxBatches int
+	// afterDeviceRow, when set, runs inside GetDevice between reading the
+	// device and reading its ports. It is nil outside tests, which use it to
+	// act at that instant.
+	afterDeviceRow func()
 }
 
 type options struct {
