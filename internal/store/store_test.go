@@ -153,7 +153,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 	if got := names(t, s, "table"); !slices.Equal(got, wantTables) {
 		t.Errorf("tables = %v, want %v", got, wantTables)
 	}
-	wantIndexes := []string{"checks_ts", "dns_ts", "events_mac_ts", "events_ts"}
+	wantIndexes := []string{"checks_ts", "dns_ts", "events_mac_ts", "events_ts", "events_type_ts"}
 	if got := names(t, s, "index"); !slices.Equal(got, wantIndexes) {
 		t.Errorf("indexes = %v, want %v", got, wantIndexes)
 	}

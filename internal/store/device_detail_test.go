@@ -570,24 +570,8 @@ func TestGetDeviceCancelledBetweenReads(t *testing.T) {
 func TestDeviceEventsQueryUsesTheIndex(t *testing.T) {
 	t.Parallel()
 	s := mustOpen(t, dbPath(t))
-	rows, err := s.db.QueryContext(testCtx(t), `EXPLAIN QUERY PLAN `+listDeviceEvents, testMAC, MaxDeviceEvents+1)
-	if err != nil {
-		t.Fatalf("explain: %v", err)
-	}
-	defer rows.Close() //nolint:errcheck // read-only cursor.
-	var plan []string
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
-			t.Fatalf("scan plan: %v", err)
-		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("explain: %v", err)
-	}
-	if joined := strings.Join(plan, "; "); !strings.Contains(joined, "USING INDEX events_mac_ts") {
+	joined := queryPlan(t, s, `EXPLAIN QUERY PLAN `+listDeviceEvents, testMAC, MaxDeviceEvents+1)
+	if !strings.Contains(joined, "USING INDEX events_mac_ts") {
 		t.Errorf("query plan = %q, want a search using index events_mac_ts", joined)
 	}
 }

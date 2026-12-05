@@ -132,7 +132,7 @@ func (s *Store) getDevice(ctx context.Context, mac string) (DeviceDetail, error)
 	if len(detail.Ports) > MaxDevicePorts {
 		detail.Ports, detail.PortsTruncated = detail.Ports[:MaxDevicePorts], true
 	}
-	detail.Events, err = collect(ctx, tx, scanEvent, listDeviceEvents, mac, MaxDeviceEvents+1)
+	detail.Events, err = collect(ctx, tx, scanDeviceEvent, listDeviceEvents, mac, MaxDeviceEvents+1)
 	if err != nil {
 		return DeviceDetail{}, err
 	}
@@ -142,10 +142,15 @@ func (s *Store) getDevice(ctx context.Context, mac string) (DeviceDetail, error)
 	return detail, nil
 }
 
+// queryer is the part of *sql.DB and *sql.Tx that runs a query.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 // collect runs a query and scans every row. The result is never nil when the
 // error is nil.
-func collect[T any](ctx context.Context, tx *sql.Tx, scan func(rowScanner) (T, error), query string, args ...any) ([]T, error) {
-	rows, err := tx.QueryContext(ctx, query, args...)
+func collect[T any](ctx context.Context, q queryer, scan func(rowScanner) (T, error), query string, args ...any) ([]T, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +186,7 @@ func scanPort(row rowScanner) (Port, error) {
 	}, nil
 }
 
-func scanEvent(row rowScanner) (DeviceEvent, error) {
+func scanDeviceEvent(row rowScanner) (DeviceEvent, error) {
 	var (
 		ts          sql.NullInt64
 		typ, detail sql.NullString

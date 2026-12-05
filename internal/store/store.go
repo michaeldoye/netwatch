@@ -119,6 +119,9 @@ CREATE TABLE IF NOT EXISTS actions (
 	// 2: finds one device's events without reading the whole table. A device
 	// that floods events must not slow every lookup of every other device.
 	`CREATE INDEX IF NOT EXISTS events_mac_ts ON events (mac, ts)`,
+	// 3: finds recent events of one type without reading every event in the
+	// window. A flood of one type must not slow a search for a rare one.
+	`CREATE INDEX IF NOT EXISTS events_type_ts ON events (type, ts)`,
 }
 
 // Store is an open Netwatch database. Create one with Open and release it
