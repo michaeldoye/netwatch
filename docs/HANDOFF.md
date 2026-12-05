@@ -56,7 +56,6 @@ Each item is one or more slices. Use `/port-from-python <name>` for prototype be
 - Two low findings from slice 2 stand unless told otherwise: (a) no deny-list of placeholder tokens such as "changeme"; (b) the ntfy URL may be plain `http` to any host, to allow a self-hosted server on the LAN.
 - Rows stamped ahead of the clock always count as recent and are never pruned, in `events` and `dns_queries`, as in the prototype. The security review suggests an upper bound of now plus a small allowance.
 - A stored domain that is not a valid DNS name (spaces, prose) is shown to the agent as cleaned text, like every other stored string. The security review suggests replacing such names with a fixed marker on read; today that is left to the collector (item 11).
-- No git remote is configured. `gh` is logged in as the personal account. Ask before creating a remote or pushing.
 
 Answered 2026-12-05: `actions` is never pruned; one `Prune` call removes at most 7 days of history per table (both in 0004). Work-in-progress commits are acceptable at handoff (mark them `wip:` and record the failing output here). DNS source is AdGuard Home.
 
@@ -92,6 +91,7 @@ Answered 2026-12-05: `actions` is never pruned; one `Prune` call removes at most
 - SQLite `substr()` on text stops at the first NUL byte and still builds the whole value first: stored values that differ only after a NUL read the same, and a huge blob costs memory per call. Accepted.
 - To check that a test can fail, break the code with a `perl -pi` one-liner on a backed-up copy, run the test, restore. A reviewer's throwaway probe test may sit in `internal/store` while it runs: check `git status` before the gate.
 - When a handoff edit and a commit share one command, join them with `&&`.
+- The remote `origin` is the private repository `github.com/michaeldoye/netwatch`, created 2026-12-05 from the personal `gh` account. A work account is also on this machine: check `gh auth status` before a push. Pushing is not automatic: ask first.
 - GoLand has no Go SDK configured, so its diagnostics are noise. Trust the gate.
 
 ## Pointers
