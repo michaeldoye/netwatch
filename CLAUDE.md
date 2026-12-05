@@ -20,7 +20,9 @@ internal/alert/           ntfy client
 internal/ratelimit/       persistent rate limits
 reference/                Python prototype (read-only spec), earlier Go port as *.txt
 tools/                    go.mod pinning the dev tools
-docs/                     BRIEF.md, HANDOFF.md, decisions/, threat-model.md
+docs/                     BRIEF.md, HANDOFF.md (state, loaded every session), BACKLOG.md (detail behind
+                          the handoff), GOTCHAS.md, decisions/ (tools/ has one spec per MCP tool),
+                          threat-model.md
 deploy/                   systemd units
 ```
 
