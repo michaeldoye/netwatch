@@ -1,4 +1,4 @@
-# 0006: The tool layer, `list_devices` and `get_device`
+# 0006: The tool layer, `list_devices`, `get_device` and `recent_events`
 
 Date: 2026-12-05. Status: accepted, except the two values marked as Claude's proposal.
 
@@ -49,6 +49,21 @@ Read-only, and already in the agent definition in `docs/BRIEF.md`. It answers wh
 - **Errors:** `mac must be a MAC address such as aa:bb:cc:dd:ee:ff`; `unknown device: no device has that MAC address`; plus the shared four. Neither of the first two is logged: they are the agent's mistake, not a fault. `store.ErrDeviceNotFound` is mapped in the tool, not in `fail`, because only this tool (and later `label_device`) can meet it. `netid.ErrInvalidMAC` from the store is an internal error: the tool had already validated.
 - **Side effects:** none. No audit row, no rate limit.
 - **Worst case for a hostile caller with a valid token:** it reads one device's record, ports and last 20 events, all of which the token is meant to allow, and learns whether a MAC is known (as `list_devices` already tells it). Each call costs three bounded, indexed queries in one read snapshot and at most 256 KiB. A hostile device can place text in `hostname`, `vendor`, `service` and, through the collector, `detail`; it arrives as cleaned, capped data fields.
+
+## `recent_events`
+
+Read-only, and already in the agent definition in `docs/BRIEF.md`. It answers what the device tools cannot: what changed on the network lately, across every device.
+
+- **Description for the agent:** "Events from the last N hours, newest first. Optional type filter: new_device, offline, online, ip_change, check_failed." (the prototype's wording).
+- **Argument `hours`:** number, default 24. Absent and 0 both mean the default: the argument is a plain number, not a pointer, because a look-back of no length has no use and this way absent, `null` and 0 are one case, not three. Any other value is clamped by `store.WindowFromHours`, as the prototype's `since` did: negative (and not-a-number) to a window of no length, more than 720 to 30 days. A window of no length is not always empty: events stamped at or ahead of the store's clock are inside every window and come first (0005), so after a bad time sync such rows hold places in the list until real time passes them, and after the clock restarts behind real time new events are stamped old and a short `hours` misses them. No value of `hours` is refused. `uptime_summary` and `dns_summary` will take `hours` the same way (`lookBack` in `tools.go`).
+- **Argument `type`:** text, one of `new_device`, `offline`, `online`, `ip_change`, `check_failed`, exact match, through `store.ParseEventType`. Absent or empty means every type (`store.EventAny`). There is no word for "every type": the prototype had none.
+- **Output:** `{"events": [...], "truncated": bool}`. Each event: `id` (number), `ts` (RFC 3339, UTC), `type`, `mac`, `detail` (text, empty when the event has none), `known` (bool: a device with that MAC is on record), then that device's `ip`, `hostname`, `vendor`, `label` (text) and `trusted` (bool). When `known` is false the device fields are empty and `trusted` is false, and mean nothing. Newest first. At most 200 rows (the store's cap) and `MaxResultBytes`. `events` is never null.
+- **Byte budget:** one list, fitted with `fitRows`. An event at the store's caps, all six-byte characters, is about 8 KB, so a hostile history is cut to about 31 events and `truncated` says so. 200 ordinary events come to well under the budget.
+- **Known gap, to be closed by the next slice:** there is no way to page past a cut. The list is the newest rows that fit, and `hours` only moves the old edge of the window, so when `truncated` is true the older events in the window cannot be reached. A device that floods events (flapping, or rotating spoofed MACs) can push an earlier event, such as a real `new_device`, out of view; hostile-sized rows lower the bar from 200 to about 31. `truncated` makes the cut visible, and the row cap is the prototype's. Decided 2026-12-05 by the owner: commit the tool as it is and add a validated cursor argument next. The order is by time and then id, so the cursor must carry both.
+- **Differences from the prototype:** types as for `list_devices` (RFC 3339 times, text never null, `trusted` a bool); `known` replaces the nulls of the prototype's LEFT JOIN; the object carries `truncated`; an unknown `type` is refused, where the prototype ran the query and returned nothing; `hours` of 0 is the default, where the prototype looked back no time at all.
+- **Errors:** `type must be one of: new_device, offline, online, ip_change, check_failed`, plus the shared four. The first is not logged and does not repeat the argument. `store.ErrInvalidEventType` from the store is an internal error: the tool had already validated.
+- **Side effects:** none. No audit row, no rate limit.
+- **Worst case for a hostile caller with a valid token:** it reads up to 30 days of the event history, 200 events at a time, which the token is meant to allow. Each call costs one bounded, indexed query and at most 256 KiB. A hostile device can place text in `hostname`, `vendor` and, through the collector, `detail`; it arrives as cleaned, capped data fields. `type` and `mac` are stored text too and are treated the same way.
 
 ## Not done here
 

@@ -47,6 +47,7 @@ const (
 type Store interface {
 	ListDevices(ctx context.Context, status store.DeviceStatus) (devices []store.Device, truncated bool, err error)
 	GetDevice(ctx context.Context, mac netid.MAC) (store.DeviceDetail, error)
+	RecentEvents(ctx context.Context, window time.Duration, typ store.EventType) (events []store.Event, truncated bool, err error)
 }
 
 // Config is what the tools are built from.
@@ -127,6 +128,20 @@ func (t *Tools) fail(ctx context.Context, tool string, err error) *AgentError {
 	t.log.Log(ctx, level, "tool call failed",
 		slog.String("tool", tool), slog.String("outcome", shown.message), slog.String("error", capped(err.Error(), maxLoggedErrorBytes)))
 	return shown
+}
+
+// defaultHours is how far back a history tool looks when the agent does not
+// say, as in the prototype.
+const defaultHours = 24
+
+// lookBack converts the hours argument of a history tool to the window the
+// store is asked for. Zero is the argument left out and means defaultHours;
+// every other value is clamped by the store, so none is refused.
+func lookBack(hours float64) time.Duration {
+	if hours == 0 {
+		hours = defaultHours
+	}
+	return store.WindowFromHours(hours)
 }
 
 // capped cuts s to at most limit bytes without splitting a character.

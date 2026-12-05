@@ -27,11 +27,36 @@ var fixedTime = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
 // fakeStore records the calls it receives and answers from a script.
 type fakeStore struct {
-	mu          sync.Mutex
-	statuses    []store.DeviceStatus
-	listDevices func(ctx context.Context, status store.DeviceStatus) ([]store.Device, bool, error)
-	macs        []netid.MAC
-	getDevice   func(ctx context.Context, mac netid.MAC) (store.DeviceDetail, error)
+	mu           sync.Mutex
+	statuses     []store.DeviceStatus
+	listDevices  func(ctx context.Context, status store.DeviceStatus) ([]store.Device, bool, error)
+	macs         []netid.MAC
+	getDevice    func(ctx context.Context, mac netid.MAC) (store.DeviceDetail, error)
+	eventCalls   []eventsCall
+	recentEvents func(ctx context.Context, window time.Duration, typ store.EventType) ([]store.Event, bool, error)
+}
+
+// eventsCall is what one call of RecentEvents asked for.
+type eventsCall struct {
+	window time.Duration
+	typ    store.EventType
+}
+
+func (f *fakeStore) RecentEvents(ctx context.Context, window time.Duration, typ store.EventType) ([]store.Event, bool, error) {
+	f.mu.Lock()
+	f.eventCalls = append(f.eventCalls, eventsCall{window, typ})
+	f.mu.Unlock()
+	if f.recentEvents == nil {
+		return []store.Event{}, false, nil
+	}
+	return f.recentEvents(ctx, window, typ)
+}
+
+// eventsCalls returns what RecentEvents was asked for, in order.
+func (f *fakeStore) eventsCalls() []eventsCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]eventsCall(nil), f.eventCalls...)
 }
 
 func (f *fakeStore) GetDevice(ctx context.Context, mac netid.MAC) (store.DeviceDetail, error) {
