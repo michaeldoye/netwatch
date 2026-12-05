@@ -165,20 +165,22 @@ func TestRecentEvents(t *testing.T) {
 		t.Fatalf("insert event without a MAC: %v", err)
 	}
 
-	got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, EventAny)
+	got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, EventAny, EventCursor{})
 	if err != nil {
 		t.Fatalf("RecentEvents: unexpected error: %v", err)
 	}
 	want := []Event{
-		{ID: 6, Time: at(now - 10), Type: "check_failed", Detail: "no device at all"},
+		{ID: 6, Time: at(now - 10), Type: "check_failed", Detail: "no device at all", Cursor: cur(now-10, 6)},
 		{
 			ID: 5, Time: at(now - 30), Type: "ip_change", MAC: testMAC, Known: true,
 			IP: "192.168.1.10", Hostname: "laptop.lan", Vendor: "Acme", Label: "Sam's laptop", Trusted: true,
+			Cursor: cur(now-30, 5),
 		},
-		{ID: 4, Time: at(now - 60), Type: "new_device", MAC: "aa:00:00:00:00:02", Detail: "no such device"},
+		{ID: 4, Time: at(now - 60), Type: "new_device", MAC: "aa:00:00:00:00:02", Detail: "no such device", Cursor: cur(now-60, 4)},
 		{
 			ID: 3, Time: at(now - hourSec), Type: "online", MAC: testMAC, Detail: "exactly at the cutoff", Known: true,
 			IP: "192.168.1.10", Hostname: "laptop.lan", Vendor: "Acme", Label: "Sam's laptop", Trusted: true,
+			Cursor: cur(now-hourSec, 3),
 		},
 	}
 	if !reflect.DeepEqual(got, want) || truncated {
@@ -204,7 +206,7 @@ func TestRecentEventsFiltersByType(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseEventType(%q): %v", name, err)
 		}
-		got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, typ)
+		got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, typ, EventCursor{})
 		if err != nil {
 			t.Fatalf("RecentEvents(%v): unexpected error: %v", typ, err)
 		}
@@ -212,7 +214,7 @@ func TestRecentEventsFiltersByType(t *testing.T) {
 			t.Errorf("RecentEvents(%v) = %v, truncated %t, want %v", typ, eventsOf(got), truncated, want)
 		}
 	}
-	all, _, err := s.RecentEvents(testCtx(t), time.Hour, EventAny)
+	all, _, err := s.RecentEvents(testCtx(t), time.Hour, EventAny, EventCursor{})
 	if err != nil || len(all) != 2*len(eventTypeNames)+1 {
 		t.Errorf("RecentEvents(any) = %d event(s), %v, want %d", len(all), err, 2*len(eventTypeNames)+1)
 	}
@@ -223,7 +225,7 @@ func TestRecentEventsRejectsUnknownType(t *testing.T) {
 	s := mustOpen(t, dbPath(t))
 	addEvents(t, s, eventRow{fixedTime.Unix(), "online", testMAC, nil})
 	for _, typ := range []EventType{0, EventCheckFailed + 1, 255} {
-		got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, typ)
+		got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, typ, EventCursor{})
 		if !errors.Is(err, ErrInvalidEventType) {
 			t.Errorf("RecentEvents(EventType(%d)) error = %v, want ErrInvalidEventType", uint8(typ), err)
 		}
@@ -237,7 +239,7 @@ func TestRecentEventsEmpty(t *testing.T) {
 	t.Parallel()
 	s := mustOpen(t, dbPath(t))
 	for _, typ := range []EventType{EventAny, EventOnline} {
-		got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, typ)
+		got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, typ, EventCursor{})
 		if err != nil || got == nil || len(got) != 0 || truncated {
 			t.Errorf("RecentEvents(%v) on an empty database = %#v, truncated %t, %v, want an empty non-nil list", typ, got, truncated, err)
 		}
@@ -272,7 +274,7 @@ func TestRecentEventsClampsTheWindow(t *testing.T) {
 		{"largest duration", math.MaxInt64, upToMax},
 	}
 	for _, tt := range tests {
-		got, _, err := s.RecentEvents(testCtx(t), tt.window, EventAny)
+		got, _, err := s.RecentEvents(testCtx(t), tt.window, EventAny, EventCursor{})
 		if err != nil {
 			t.Fatalf("RecentEvents(%s): unexpected error: %v", tt.name, err)
 		}
@@ -286,12 +288,12 @@ func TestRecentEventsUsesTheClock(t *testing.T) {
 	t.Parallel()
 	s, clk := openWith(t, dbPath(t), defaultOptions())
 	addEvents(t, s, eventRow{fixedTime.Unix(), "online", testMAC, nil})
-	got, _, err := s.RecentEvents(testCtx(t), time.Hour, EventAny)
+	got, _, err := s.RecentEvents(testCtx(t), time.Hour, EventAny, EventCursor{})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("RecentEvents just after the event = %d event(s), %v, want 1", len(got), err)
 	}
 	clk.Advance(time.Hour + time.Second)
-	got, _, err = s.RecentEvents(testCtx(t), time.Hour, EventAny)
+	got, _, err = s.RecentEvents(testCtx(t), time.Hour, EventAny, EventCursor{})
 	if err != nil || len(got) != 0 {
 		t.Errorf("RecentEvents after the window passed = %d event(s), %v, want 0", len(got), err)
 	}
@@ -321,7 +323,7 @@ func TestRecentEventsCapsRows(t *testing.T) {
 				addEvents(t, s, eventRow{now - int64(i), "online", testMAC, nil})
 			}
 			for _, typ := range []EventType{EventAny, EventOnline} {
-				got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, typ)
+				got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, typ, EventCursor{})
 				if err != nil {
 					t.Fatalf("RecentEvents(%v): unexpected error: %v", typ, err)
 				}
@@ -350,7 +352,7 @@ func TestRecentEventsBreaksTiesByInsertOrder(t *testing.T) {
 		eventRow{now, "online", testMAC, ptr("second")},
 		eventRow{now, "ip_change", testMAC, ptr("third")},
 	)
-	got, _, err := s.RecentEvents(testCtx(t), time.Hour, EventAny)
+	got, _, err := s.RecentEvents(testCtx(t), time.Hour, EventAny, EventCursor{})
 	if err != nil {
 		t.Fatalf("RecentEvents: unexpected error: %v", err)
 	}
@@ -376,7 +378,7 @@ func TestRecentEventsTreatsStoredTextAsUntrusted(t *testing.T) {
 		eventRow{now - 1, long, long, ptr(long)},
 	)
 
-	got, _, err := s.RecentEvents(testCtx(t), time.Hour, EventAny)
+	got, _, err := s.RecentEvents(testCtx(t), time.Hour, EventAny, EventCursor{})
 	if err != nil {
 		t.Fatalf("RecentEvents: unexpected error: %v", err)
 	}
@@ -420,7 +422,8 @@ func TestRecentEventsTreatsStoredTextAsUntrusted(t *testing.T) {
 }
 
 // A database adopted from elsewhere can hold the wrong type in any column. An
-// event is listed only if the time it is shown with is inside the window.
+// event is listed only if its stored time is a whole number inside the
+// window.
 func TestRecentEventsCopesWithOddColumnTypes(t *testing.T) {
 	t.Parallel()
 	s := mustOpen(t, dbPath(t))
@@ -444,14 +447,16 @@ func TestRecentEventsCopesWithOddColumnTypes(t *testing.T) {
 		t.Fatalf("insert an event with numbers for text: %v", err)
 	}
 
-	got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, EventAny)
+	got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, EventAny, EventCursor{})
 	if err != nil {
 		t.Fatalf("RecentEvents: unexpected error: %v", err)
 	}
 	want := []Event{
-		{ID: 6, Time: at(maxUnixTime), Type: "online", MAC: testMAC, Detail: "far future", Known: true, IP: "42"},
-		{ID: 8, Time: at(now), Type: "7", MAC: "12", Detail: "3.5"},
-		{ID: 5, Time: at(now - 1), Type: "online", MAC: testMAC, Detail: "real time", Known: true, IP: "42"},
+		{ID: 6, Time: at(maxUnixTime), Type: "online", MAC: testMAC, Detail: "far future", Known: true, IP: "42", Cursor: cur(1<<60, 6)},
+		{ID: 8, Time: at(now), Type: "7", MAC: "12", Detail: "3.5", Cursor: cur(now, 8)},
+		// The event stored half a second before now is no longer listed: a
+		// time with a fraction has no place a cursor can name, so since
+		// paging was added only whole times are listed (0006).
 	}
 	if !reflect.DeepEqual(got, want) || truncated {
 		t.Errorf("RecentEvents, truncated %t =\n  %+v\nwant\n  %+v", truncated, got, want)
@@ -473,13 +478,13 @@ func TestRecentEventsHonoursCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(testCtx(t))
 	cancel()
 	for range maxOpenConns + 2 {
-		got, truncated, err := s.RecentEvents(ctx, time.Hour, EventAny)
+		got, truncated, err := s.RecentEvents(ctx, time.Hour, EventAny, EventCursor{})
 		if !errors.Is(err, context.Canceled) || got != nil || truncated {
 			t.Fatalf("RecentEvents on a cancelled context = %d event(s), truncated %t, %v, want only context.Canceled",
 				len(got), truncated, err)
 		}
 	}
-	if got, _, err := s.RecentEvents(testCtx(t), time.Hour, EventAny); err != nil || len(got) != 1 {
+	if got, _, err := s.RecentEvents(testCtx(t), time.Hour, EventAny, EventCursor{}); err != nil || len(got) != 1 {
 		t.Errorf("RecentEvents after cancelled calls = %d event(s), %v, want 1", len(got), err)
 	}
 }
@@ -494,7 +499,7 @@ func TestRecentEventsFailsCleanly(t *testing.T) {
 		t.Fatalf("break the schema: %v", err)
 	}
 	for range maxOpenConns + 2 {
-		got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, EventAny)
+		got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, EventAny, EventCursor{})
 		if err == nil || got != nil || truncated {
 			t.Fatalf("RecentEvents on a broken schema = %d event(s), truncated %t, %v, want only an error", len(got), truncated, err)
 		}
@@ -526,7 +531,7 @@ func TestRecentEventsWhileAnotherProcessWrites(t *testing.T) {
 		t.Fatalf("write under the lock: %v", err)
 	}
 
-	got, _, err := s.RecentEvents(ctx, time.Hour, EventAny)
+	got, _, err := s.RecentEvents(ctx, time.Hour, EventAny, EventCursor{})
 	if err != nil {
 		t.Fatalf("RecentEvents while another process holds the write lock: unexpected error: %v", err)
 	}
@@ -541,7 +546,7 @@ func TestRecentEventsOnClosedStore(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, EventAny); err == nil || got != nil || truncated {
+	if got, truncated, err := s.RecentEvents(testCtx(t), time.Hour, EventAny, EventCursor{}); err == nil || got != nil || truncated {
 		t.Errorf("RecentEvents on a closed store = %d event(s), truncated %t, %v, want only an error", len(got), truncated, err)
 	}
 }
@@ -617,7 +622,7 @@ func TestMigrationThreeIndexesEventsByType(t *testing.T) {
 	if version, err := s.SchemaVersion(testCtx(t)); err != nil || version != len(migrations) || version < 3 {
 		t.Errorf("SchemaVersion after upgrading = %d, %v, want %d", version, err, len(migrations))
 	}
-	got, _, err := s.RecentEvents(testCtx(t), time.Hour, EventOnline)
+	got, _, err := s.RecentEvents(testCtx(t), time.Hour, EventOnline, EventCursor{})
 	if err != nil || !slices.Equal(eventsOf(got), []string{"kept"}) {
 		t.Errorf("RecentEvents(online) after upgrading = %v, %v, want the event that was there", eventsOf(got), err)
 	}

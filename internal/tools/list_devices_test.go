@@ -33,23 +33,24 @@ type fakeStore struct {
 	macs         []netid.MAC
 	getDevice    func(ctx context.Context, mac netid.MAC) (store.DeviceDetail, error)
 	eventCalls   []eventsCall
-	recentEvents func(ctx context.Context, window time.Duration, typ store.EventType) ([]store.Event, bool, error)
+	recentEvents func(ctx context.Context, window time.Duration, typ store.EventType, before store.EventCursor) ([]store.Event, bool, error)
 }
 
 // eventsCall is what one call of RecentEvents asked for.
 type eventsCall struct {
 	window time.Duration
 	typ    store.EventType
+	before store.EventCursor
 }
 
-func (f *fakeStore) RecentEvents(ctx context.Context, window time.Duration, typ store.EventType) ([]store.Event, bool, error) {
+func (f *fakeStore) RecentEvents(ctx context.Context, window time.Duration, typ store.EventType, before store.EventCursor) ([]store.Event, bool, error) {
 	f.mu.Lock()
-	f.eventCalls = append(f.eventCalls, eventsCall{window, typ})
+	f.eventCalls = append(f.eventCalls, eventsCall{window, typ, before})
 	f.mu.Unlock()
 	if f.recentEvents == nil {
 		return []store.Event{}, false, nil
 	}
-	return f.recentEvents(ctx, window, typ)
+	return f.recentEvents(ctx, window, typ, before)
 }
 
 // eventsCalls returns what RecentEvents was asked for, in order.

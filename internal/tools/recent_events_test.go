@@ -20,7 +20,7 @@ import (
 
 // eventsReturning makes a fake whose RecentEvents always gives the same answer.
 func eventsReturning(events []store.Event, truncated bool, err error) *fakeStore {
-	return &fakeStore{recentEvents: func(context.Context, time.Duration, store.EventType) ([]store.Event, bool, error) {
+	return &fakeStore{recentEvents: func(context.Context, time.Duration, store.EventType, store.EventCursor) ([]store.Event, bool, error) {
 		return events, truncated, err
 	}}
 }
@@ -34,28 +34,28 @@ func TestRecentEventsArguments(t *testing.T) {
 		want  eventsCall
 	}{
 		// Absent: the prototype's defaults.
-		{"nothing given", 0, "", eventsCall{24 * time.Hour, store.EventAny}},
-		{"negative zero", math.Copysign(0, -1), "", eventsCall{24 * time.Hour, store.EventAny}},
-		{"a day", 24, "", eventsCall{24 * time.Hour, store.EventAny}},
-		{"an hour", 1, "", eventsCall{time.Hour, store.EventAny}},
-		{"half an hour", 0.5, "", eventsCall{30 * time.Minute, store.EventAny}},
-		{"just under the maximum", 719, "", eventsCall{719 * time.Hour, store.EventAny}},
-		{"the maximum", 720, "", eventsCall{store.MaxWindow, store.EventAny}},
+		{"nothing given", 0, "", eventsCall{24 * time.Hour, store.EventAny, store.EventCursor{}}},
+		{"negative zero", math.Copysign(0, -1), "", eventsCall{24 * time.Hour, store.EventAny, store.EventCursor{}}},
+		{"a day", 24, "", eventsCall{24 * time.Hour, store.EventAny, store.EventCursor{}}},
+		{"an hour", 1, "", eventsCall{time.Hour, store.EventAny, store.EventCursor{}}},
+		{"half an hour", 0.5, "", eventsCall{30 * time.Minute, store.EventAny, store.EventCursor{}}},
+		{"just under the maximum", 719, "", eventsCall{719 * time.Hour, store.EventAny, store.EventCursor{}}},
+		{"the maximum", 720, "", eventsCall{store.MaxWindow, store.EventAny, store.EventCursor{}}},
 		// Out of range is clamped, never refused.
-		{"past the maximum", 721, "", eventsCall{store.MaxWindow, store.EventAny}},
-		{"huge", 1e300, "", eventsCall{store.MaxWindow, store.EventAny}},
-		{"infinite", math.Inf(1), "", eventsCall{store.MaxWindow, store.EventAny}},
-		{"negative", -1, "", eventsCall{0, store.EventAny}},
-		{"negative infinity", math.Inf(-1), "", eventsCall{0, store.EventAny}},
-		{"not a number", math.NaN(), "", eventsCall{0, store.EventAny}},
-		{"too small to be a nanosecond", 1e-300, "", eventsCall{0, store.EventAny}},
+		{"past the maximum", 721, "", eventsCall{store.MaxWindow, store.EventAny, store.EventCursor{}}},
+		{"huge", 1e300, "", eventsCall{store.MaxWindow, store.EventAny, store.EventCursor{}}},
+		{"infinite", math.Inf(1), "", eventsCall{store.MaxWindow, store.EventAny, store.EventCursor{}}},
+		{"negative", -1, "", eventsCall{0, store.EventAny, store.EventCursor{}}},
+		{"negative infinity", math.Inf(-1), "", eventsCall{0, store.EventAny, store.EventCursor{}}},
+		{"not a number", math.NaN(), "", eventsCall{0, store.EventAny, store.EventCursor{}}},
+		{"too small to be a nanosecond", 1e-300, "", eventsCall{0, store.EventAny, store.EventCursor{}}},
 
-		{"new_device", 0, "new_device", eventsCall{24 * time.Hour, store.EventNewDevice}},
-		{"offline", 0, "offline", eventsCall{24 * time.Hour, store.EventOffline}},
-		{"online", 0, "online", eventsCall{24 * time.Hour, store.EventOnline}},
-		{"ip_change", 0, "ip_change", eventsCall{24 * time.Hour, store.EventIPChange}},
-		{"check_failed", 0, "check_failed", eventsCall{24 * time.Hour, store.EventCheckFailed}},
-		{"both given", 6, "offline", eventsCall{6 * time.Hour, store.EventOffline}},
+		{"new_device", 0, "new_device", eventsCall{24 * time.Hour, store.EventNewDevice, store.EventCursor{}}},
+		{"offline", 0, "offline", eventsCall{24 * time.Hour, store.EventOffline, store.EventCursor{}}},
+		{"online", 0, "online", eventsCall{24 * time.Hour, store.EventOnline, store.EventCursor{}}},
+		{"ip_change", 0, "ip_change", eventsCall{24 * time.Hour, store.EventIPChange, store.EventCursor{}}},
+		{"check_failed", 0, "check_failed", eventsCall{24 * time.Hour, store.EventCheckFailed, store.EventCursor{}}},
+		{"both given", 6, "offline", eventsCall{6 * time.Hour, store.EventOffline, store.EventCursor{}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -334,7 +334,7 @@ func TestRecentEventsErrors(t *testing.T) {
 func TestRecentEventsSetsADeadline(t *testing.T) {
 	t.Parallel()
 	var sawDeadline bool
-	fake := &fakeStore{recentEvents: func(ctx context.Context, _ time.Duration, _ store.EventType) ([]store.Event, bool, error) {
+	fake := &fakeStore{recentEvents: func(ctx context.Context, _ time.Duration, _ store.EventType, _ store.EventCursor) ([]store.Event, bool, error) {
 		_, sawDeadline = ctx.Deadline()
 		<-ctx.Done()                                     // hang until the tool's own deadline fires.
 		return nil, false, errors.New("interrupted (9)") // the driver's words, not the context's.
@@ -365,7 +365,7 @@ func TestRecentEventsSetsADeadline(t *testing.T) {
 // A caller's shorter deadline or cancellation still applies.
 func TestRecentEventsHonoursTheCallersContext(t *testing.T) {
 	t.Parallel()
-	fake := &fakeStore{recentEvents: func(ctx context.Context, _ time.Duration, _ store.EventType) ([]store.Event, bool, error) {
+	fake := &fakeStore{recentEvents: func(ctx context.Context, _ time.Duration, _ store.EventType, _ store.EventCursor) ([]store.Event, bool, error) {
 		<-ctx.Done()
 		return nil, false, ctx.Err()
 	}}

@@ -47,7 +47,7 @@ const (
 type Store interface {
 	ListDevices(ctx context.Context, status store.DeviceStatus) (devices []store.Device, truncated bool, err error)
 	GetDevice(ctx context.Context, mac netid.MAC) (store.DeviceDetail, error)
-	RecentEvents(ctx context.Context, window time.Duration, typ store.EventType) (events []store.Event, truncated bool, err error)
+	RecentEvents(ctx context.Context, window time.Duration, typ store.EventType, before store.EventCursor) (events []store.Event, truncated bool, err error)
 }
 
 // Config is what the tools are built from.

@@ -40,7 +40,7 @@ Claude Managed Agent "Netwatch"  (cloud environment, MCP tools only, no bash)
 | --- | --- | --- |
 | `list_devices(status)` | read | Known devices. Status: all, online (seen in 10 minutes), offline, untrusted. |
 | `get_device(mac)` | read | Device record, open ports from the last scan, 20 most recent events. |
-| `recent_events(hours, type)` | read | Events, newest first. Types: new_device, offline, online, ip_change, check_failed. |
+| `recent_events(hours, type, before)` | read | Events, newest first. Types: new_device, offline, online, ip_change, check_failed. A cut list carries `next`; pass it back as `before` for the older events. |
 | `uptime_summary(hours)` | read | Per-target availability and latency. |
 | `dns_summary(hours, mac, top)` | read | Top queried and top blocked domains. |
 | `rescan_host(ip)` | act | Top-100 TCP port scan of one host in the home subnet. One per host per 5 minutes. |
