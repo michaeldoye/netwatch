@@ -1,20 +1,14 @@
 # Handoff
 
-Written: 2026-12-05 by Claude Code. Branch: `main`. Last commit: `feat(store): list recent events by type` (this file is part of it).
+Written: 2026-12-05 by Claude Code. Branch: `main`. Last code commit: `feat(store): summarise uptime per target`; this file was corrected in the `docs:` commit after it.
 
 ## Next action
 
-Continue slice 5 with `uptime_summary`, using `/port-from-python uptime_summary`. Read `uptime_summary` in `reference/netwatch_mcp.py`, write the behaviour contract (which aggregates per target, over which window), then failing tests in a new `internal/store/uptime_test.go` for `(*Store).UptimeSummary(ctx, window)`: window through `s.cutoff` (clamped to `store.MaxWindow`), targets capped with a `truncated` flag, target text through `cleanText`, `ok` and `latency_ms` read with casts, a non-numeric `ts` stepped over with the same `ts <= 9223372036854775807` bound as `internal/store/events.go`, and a query-plan test (`queryPlan` helper) that it searches `checks_ts`. Done means the full gate is green and the three reviewers have no blockers.
+Continue slice 5 with `dns_summary`, the last read query, using `/port-from-python dns_summary`. Read `dns_summary` in `reference/netwatch_mcp.py` (lines 204-223; it builds SQL with f-strings, which must become constant queries), write the behaviour contract, then failing tests in a new `internal/store/dns_test.go` for `(*Store).DNSSummary(ctx, window, mac netid.MAC, top int)`: totals (queries, blocked), top domains and top blocked domains; `top` clamped 1 to 100 by an exported helper with a fuzz target; the MAC filter optional (decide how "no filter" is passed: the zero MAC must not mean "all" by accident); domains through `cleanText` and merged by cleaned name as `UptimeSummary` does (`internal/store/uptime.go`); the `ts <= 9223372036854775807` bound; a query-plan test on `dns_ts`. `dns_queries` is the largest table: check with `queryPlan` whether the MAC filter needs an index `(mac, ts)` in migration 4. Done means the full gate is green and the three reviewers have no blockers.
 
 ## In progress
 
-Slice 5, `uptime_summary` (store half), uncommitted, waiting on the three reviewers (launched, not yet reported):
-
-- `internal/store/uptime.go` (new): `(*Store).UptimeSummary(ctx, window) (targets, truncated, err)`, `TargetUptime`, `MaxTargets` (200). Done and tested.
-- `internal/store/uptime_test.go` (new).
-- Missing: review findings, gate, commit, then set the Next action to `dns_summary`. Full gate with `--fuzz` passed on this tree (96.2% total).
-
-Also: one file is modified in the working tree and deliberately left out of every commit: `.env.example`. Claude did not change it and cannot read it (`.env*` is denied). Reviewers report that it sets `NETWATCH_TOKEN` to a 64-hex value; the rules say it holds names, never values. The owner said on 2026-12-05 they will revert it. Never `git add -A` while it is modified.
+No code in progress. One file is modified in the working tree and deliberately left out of every commit: `.env.example`. Claude did not change it and cannot read it (`.env*` is denied). Reviewers report that it sets `NETWATCH_TOKEN` to a 64-hex value; the rules say it holds names, never values. The owner said on 2026-12-05 they will revert it. Never `git add -A` while it is modified.
 
 Failing right now:
 
@@ -26,7 +20,7 @@ nothing failing
 
 - Quick gate: pass (verified this session)
 - Full gate: pass (verified this session, on the final tree after the review fixes)
-- Coverage: 96.2% total (`buildinfo`, `clock`, `config`, `netid` 100%, `store` 93.2%)
+- Coverage: 96.2% total (`buildinfo`, `clock`, `config`, `netid` 100%, `store` 93.5%)
 - Fuzz gate (`check.sh --fuzz`): pass, fourteen targets: seven in `config`, two in `netid`, five in `store` (verified this session)
 
 ## Done
@@ -42,12 +36,13 @@ nothing failing
 - Slice 5, `list_devices` (store half): `store.ParseDeviceStatus` (closed enum, lives in `store`) and `(*Store).ListDevices(ctx, status) (devices, truncated, err)`: at most `MaxDevices` (200), `truncated` says the cap cut the list, online means seen within `OnlineWindow` (10 minutes) of the store's clock. Every string leaves through `cleanText` (valid UTF-8, no invisible or control characters, byte-capped) and every time through `timeFromUnix` (clamped to 1970–9999 so JSON encoding cannot fail). Queries cast every column in projection, filter and ordering. `Device.MAC` and `IP` are capped text, not validated types, so a malformed row in an adopted database is still shown. Reviewed by all three reviewers; the one blocker and all should-fix and medium findings in this code fixed, new tests confirmed to fail against mutated code. The security reviewer was not re-run after its own findings were fixed.
 - Slice 5, `get_device` (store half): `(*Store).GetDevice(ctx, netid.MAC) (DeviceDetail, error)` reads the device, its ports (at most 200, only port numbers 1 to 65535) and its 20 newest events from one read-only snapshot, with `PortsTruncated` and `EventsTruncated`. Sentinels: `ErrDeviceNotFound`, `netid.ErrInvalidMAC`. Migration 2 adds the index `events_mac_ts (mac, ts)` so one device's events are found without scanning the table. Event `Type` is returned as cleaned text, not an enum. Reviewed by all three reviewers; blockers and should-fix findings fixed, new tests confirmed against mutated code; reviewers not re-run after the fixes.
 - Slice 5, `recent_events` (store half): `store.ParseEventType` (closed enum; `EventAny` means no filter and is never parsed), `store.WindowFromHours` (the prototype's `since` clamp, 0 to `MaxWindow` of 30 days, NaN is zero) and `(*Store).RecentEvents(ctx, window, typ) (events, truncated, err)`: at most `MaxEvents` (200), newest first, each joined to its device (`Known`). Migration 3 adds `events_type_ts (type, ts)`. Both queries walk an index and never sort; a stored `ts` that is not a number is never listed. Reviewed by all three reviewers (no blockers); should-fix findings fixed except the mid-query cancellation test, whose reason is recorded in `events_test.go`; reviewers not re-run after the fixes.
+- Slice 5, `uptime_summary` (store half): `(*Store).UptimeSummary(ctx, window) (targets, truncated, err)`: per target the check count, uptime percentage, mean latency of successful checks (0 to an hour only) and last failure; worst first, then by name; at most `MaxTargets` (200). A check is up when `ok` is a non-zero number; NULL, text and blob are down. Stored targets that read the same after cleaning are merged in Go, so names are unique. Reviewed by all three reviewers; the blocker (fractional `ok`) and should-fix findings fixed except the mid-query cancellation test (reviewer probed it by hand: prompt return, no leaked connection) and pinning the full query plan; reviewers not re-run after the fixes.
 
 ## Queue
 
 Each item is one slice. Use `/port-from-python <name>` for items 5 to 8.
 
-5. Read tools over the store, one behaviour at a time: `uptime_summary` (next action), `uptime_summary`, `dns_summary`, with their closed enums (severity, event type), each with a fuzz target, and the `since(hours)` clamp on the clock. Store methods that look a device up take `netid.MAC` and refuse `!IsValid()`. Then the tool layer (`internal/tools`), which owes three things from the `list_devices` security review: a byte budget on every result, tested on the marshalled worst case (`encoding/json` turns `<`, `>`, `&` into six bytes, so 200 hostile rows can reach about 900 KB); passing `truncated` on to the agent; and fixed agent-facing messages, never the wrapped SQLite errors the store returns (map only `ErrDeviceNotFound`, `ErrInvalidMAC`, `ErrInvalidStatus` and `ErrBusy`; do not retry `ErrBusy`). Every handler passes the store a context with a deadline: the store sets none of its own. `Event.MAC` and `Device.MAC` are stored text: re-parse with `netid.ParseMAC` before using one as an argument to anything. Then a benchmark of the read queries for the Pi.
+5. Read tools over the store: `dns_summary` (next action), with the remaining closed enum (severity, when `send_alert` needs it), and the `since(hours)` clamp on the clock. Store methods that look a device up take `netid.MAC` and refuse `!IsValid()`. Then the tool layer (`internal/tools`), which owes three things from the `list_devices` security review: a byte budget on every result, tested on the marshalled worst case (`encoding/json` turns `<`, `>`, `&` into six bytes, so 200 hostile rows can reach about 900 KB); passing `truncated` on to the agent; and fixed agent-facing messages, never the wrapped SQLite errors the store returns (map only `ErrDeviceNotFound`, `ErrInvalidMAC`, `ErrInvalidStatus` and `ErrBusy`; do not retry `ErrBusy`). Every handler passes the store a context with a deadline: the store sets none of its own. `Event.MAC` and `Device.MAC` are stored text: re-parse with `netid.ParseMAC` before using one as an argument to anything. Then a benchmark of the read queries for the Pi.
 6. `internal/mcpserver`: transport, bearer auth (use `config.Secret.Equal`; re-assert `Token.IsSet()` at construction), Host allowlist, timeouts, graceful shutdown. Must include a test that sends a hostile `Host` header to every route, with and without a valid token, because the SDK's own localhost protection is disabled (see 0001).
 7. Acting tools (add an `actions_ts` index in a new migration for the rate-limit queries, and assert in a test that `store.MinRetention` and pruning can never affect a rate-limit window): `label_device`, then `send_alert` (`alert.Notifier`), then `rescan_host` (`scan.Runner`, nmap XML fixtures). The runner takes `PrivateAddr.Addr()` and refuses `!IsValid()` in the one function that builds argv, with a test that `PrivateAddr{}` never reaches exec. `internal/alert` needs a test that a failed request never logs or returns the raw `*url.Error`: it embeds the full ntfy URL, and the topic is a secret.
 8. `cmd/netwatch-mcp`: wiring (`clock.System{}`), health endpoint, structured logs. First real user of `internal/buildinfo`.
@@ -98,6 +93,9 @@ Answered 2026-12-05: `actions` is never pruned; one `Prune` call removes at most
 - Never type an invisible or control character literally into a Go file (a BOM gave "illegal byte order mark"). Write `\u202e`, `\x00` and the like, and check the file after writing it.
 - `Store.afterDeviceRow` is a test-only hook that runs between the reads of `GetDevice`; tests use it to commit or cancel at that instant.
 - `substr(CAST(x AS TEXT), ...)` bounds what Go reads, but SQLite still builds the whole value first. A huge blob in an adopted database costs memory per call; accepted.
+- SQLite `substr()` on text stops at the first NUL byte, so a stored string is cut there before `cleanText` sees it. That fails safe (the rest is hidden), but two stored values that differ only after a NUL read the same.
+- A 30-day `UptimeSummary` over 216,000 rows took about 170 ms on a Mac in a review probe and sorts in temp b-trees; expect seconds on the Pi. If the sorter spills to disk it needs a writable temp directory (`PrivateTmp` in slice 12).
+- When a handoff edit and a commit share one command, join them with `&&`: an edit script that fails must stop the commit.
 - GoLand has no Go SDK configured, so its diagnostics are noise. Trust the gate.
 
 ## Pointers
