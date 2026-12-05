@@ -13,12 +13,12 @@ No code in progress. The working tree is clean.
 Failing right now:
 
 ```
-nothing failing, but the gate needs SDKROOT set on this Mac (see Gotchas)
+nothing failing
 ```
 
 ## Gate status
 
-- Full gate and fuzz gate (`check.sh --fuzz`): pass on the committed tree, eighteen targets, **with `SDKROOT` set** (verified this session). Without it golangci-lint does not build and the gate fails.
+- Full gate and fuzz gate (`check.sh --fuzz`): pass on the committed tree, eighteen targets (verified this session, after Xcode was updated to 27.2).
 - Quick gate: not re-verified separately (its steps are part of the full gate).
 - Coverage: 96.8% total (`buildinfo`, `clock`, `config`, `netid`, `tools` 100%, `store` 93.8%).
 
@@ -68,7 +68,7 @@ Answered 2026-12-05: `actions` is never pruned; one `Prune` call removes at most
 ## Gotchas
 
 - `go` is at `/opt/homebrew/bin/go` and is not on the shell PATH in Claude's Bash tool. Prefix commands with `export PATH=/opt/homebrew/bin:$PATH`. The hooks do find it.
-- Since the Command Line Tools update of 2026-12-05 the linker cannot read `MacOSX27.2.sdk` ("unknown architecture arm64e.x1"), so golangci-lint, the one dev tool linked through clang, does not build and the gate reports it as not installed. Run the gate with `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk` until the owner repairs the tools. It changes no check.
+- If golangci-lint is reported as not installed, the pinned tool failed to build: run `go tool -modfile=tools/go.mod -n golangci-lint` to see why. On 2026-12-05 the cause was Xcode 26.2 (the active developer directory) linking against the newer Command Line Tools SDK; updating Xcode to 27.2 and accepting its licence fixed it.
 - The gate walks the file tree, not only the Go module: gofmt and gosec read every `*.go` file. That is why the Go prototype is stored as `.txt`.
 - The per-file vet hook runs after each write, so writing a test before its code reports "undefined". That is the expected red step.
 - The Write and Edit tools turn a `\uXXXX` escape in a Go string, raw strings included, into the literal character. Write byte escapes such as `\xe2\x80\x8b`, avoid `<`, `>` and `&` in expected JSON, and check with `LC_ALL=C grep -n -P '[^\x00-\x7f]' file.go`.
