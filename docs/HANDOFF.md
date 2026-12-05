@@ -1,14 +1,14 @@
 # Handoff
 
-Written: 2026-12-05 by Claude Code. Branch: `main`. Last commit: `feat(netid): add validated identifiers and an injected clock` (this file is part of it).
+Written: 2026-12-05 by Claude Code. Branch: `main`. Last commit: `feat(store): prune old history in bounded steps` (this file is part of it).
 
 ## Next action
 
-Start slice 4b, store retention. In `internal/store`, write the failing test first: `TestPruneRemovesOnlyOldRows` inserts rows either side of a cutoff into `events`, `checks`, `dns_queries` and `actions`, calls a new `(*Store).Prune(ctx, clk, Retention)` and asserts only the old rows went, in one transaction, with the counts returned. Cutoffs come from `clk.Now()` minus a per-table duration. Use the defaults proposed under Open questions unless the owner has answered. Add the cancelled-context and rollback cases. Done means the full gate is green.
+Start slice 5 with its first behaviour, `list_devices`, using `/port-from-python list_devices`. Read `list_devices` and `since` in `reference/netwatch_mcp.py`, write the behaviour contract, then the failing test `TestListDevices` in `internal/store` for a new `(*Store).ListDevices(ctx, status)` query: statuses as a closed enum, "online" meaning seen within 10 minutes of `s.clk.Now()`, the cutoff as a placeholder (the prototype interpolates it), at most 200 rows. Decide with the contract where the enums live (`internal/netid` or beside the tools). Done means the full gate is green and the three reviewers have no blockers.
 
 ## In progress
 
-Nothing. The tree is clean after the slice 4 commit.
+Nothing. The tree is clean after the slice 4b commit.
 
 Failing right now:
 
@@ -20,7 +20,7 @@ nothing failing
 
 - Quick gate: pass (verified this session)
 - Full gate: pass (verified this session, on the final tree after the review fixes)
-- Coverage: 96.6% total (`buildinfo`, `clock`, `config`, `netid` 100%, `store` 89.5%)
+- Coverage: 96.7% total (`buildinfo`, `clock`, `config`, `netid` 100%, `store` 91.7%)
 - Fuzz gate (`check.sh --fuzz`): pass, ten targets: seven in `config`, two in `netid`, one in `store` (verified this session)
 
 ## Done
@@ -32,30 +32,31 @@ nothing failing
 - Slice 3, `internal/store`: `store.Open(ctx, path, clk)` creates or adopts the database (mode 0600, no symlinks, WAL, busy timeout, foreign keys, immediate write locks) and applies forward-only migrations in one transaction. Migration 1 is the prototype schema. Sentinels: `ErrInvalidPath`, `ErrBusy`, `ErrSchemaTooNew`, `ErrSchemaCorrupt`.
 - Slice 4, `internal/netid` and `internal/clock`: `netid.ParseMAC`, `netid.ParsePrivateAddr(s, subnet)`, `clock.Clock` with `System` and `Fake`, and `forbidigo` rules banning direct clock access. Rules and differences from the prototype: `docs/decisions/0003-validated-types-and-clock.md`. Reviewed by all three reviewers; both blockers (test gaps) fixed and each new test confirmed to fail against mutated code.
 
+- Slice 4b, retention: `(*Store).Prune(ctx, Retention)` trims `events`, `checks` and `dns_queries` in bounded steps; `actions` is never pruned. The store now keeps the clock it was opened with (`s.clk`). Limits, reasons and the requirements on the caller: `docs/decisions/0004-retention.md`. Reviewed twice by the security and resilience reviewers, once by `go-reviewer`; all blockers and should-fix findings fixed.
+
 ## Queue
 
 Each item is one slice. Use `/port-from-python <name>` for items 5 to 8.
 
-4b. Store retention (the next action). The benchmark of read queries for the Pi waits for slice 5.
-5. Read tools over the store: `list_devices`, `get_device`, `recent_events`, `uptime_summary`, `dns_summary`. Starts with the closed enums (status, severity, event type) in `internal/netid` or beside the tools, each with a fuzz target, and the `since(hours)` clamp on the clock. Store methods take `netid.MAC` and refuse `!IsValid()`.
+5. Read tools over the store (the next action starts it), then a benchmark of the read queries for the Pi: `list_devices`, `get_device`, `recent_events`, `uptime_summary`, `dns_summary`. Starts with the closed enums (status, severity, event type) in `internal/netid` or beside the tools, each with a fuzz target, and the `since(hours)` clamp on the clock. Store methods take `netid.MAC` and refuse `!IsValid()`.
 6. `internal/mcpserver`: transport, bearer auth (use `config.Secret.Equal`; re-assert `Token.IsSet()` at construction), Host allowlist, timeouts, graceful shutdown. Must include a test that sends a hostile `Host` header to every route, with and without a valid token, because the SDK's own localhost protection is disabled (see 0001).
-7. Acting tools: `label_device`, then `send_alert` (`alert.Notifier`), then `rescan_host` (`scan.Runner`, nmap XML fixtures). The runner takes `PrivateAddr.Addr()` and refuses `!IsValid()` in the one function that builds argv, with a test that `PrivateAddr{}` never reaches exec. `internal/alert` needs a test that a failed request never logs or returns the raw `*url.Error`: it embeds the full ntfy URL, and the topic is a secret.
+7. Acting tools (add an `actions_ts` index in a new migration for the rate-limit queries, and assert in a test that `store.MinRetention` and pruning can never affect a rate-limit window): `label_device`, then `send_alert` (`alert.Notifier`), then `rescan_host` (`scan.Runner`, nmap XML fixtures). The runner takes `PrivateAddr.Addr()` and refuses `!IsValid()` in the one function that builds argv, with a test that `PrivateAddr{}` never reaches exec. `internal/alert` needs a test that a failed request never logs or returns the raw `*url.Error`: it embeds the full ntfy URL, and the topic is a secret.
 8. `cmd/netwatch-mcp`: wiring (`clock.System{}`), health endpoint, structured logs. First real user of `internal/buildinfo`.
-9. Collector: arp-scan loop writing `devices` and `events`. Decide here whether all-zero, broadcast and multicast MACs are recorded, and whether `Wait`-based loop drift is acceptable or `Clock` needs a ticker.
+9. Collector: arp-scan loop writing `devices` and `events`. It calls `Prune` under the rules in 0004 (about daily, own minimum interval, never at startup, deadline measured on the Pi, counts logged) and stamps every row from the clock, never from network data. Decide here whether all-zero, broadcast and multicast MACs are recorded, and whether `Wait`-based loop drift is acceptable or `Clock` needs a ticker.
 10. Collector: ping and HTTP checks writing `checks`.
-11. Collector: DNS log import from AdGuard Home (see 0002). Confirm the query-log format with `researcher` first. Optional.
+11. Collector: DNS log import from AdGuard Home (see 0002). Confirm the query-log format with `researcher` first. Must cap rows ingested per interval (0004). Optional.
 12. `deploy/`: hardened systemd units, arm64 build with `-trimpath` and the version `-ldflags`, `docs/threat-model.md`.
 13. Tunnel, vault credential, agent definition, scheduled run, event trigger (user-driven).
 
 ## Open questions for the user
 
-- Retention periods for slice 4b. Proposed: `events` 90 days, `checks` 30 days, `dns_queries` 14 days, `actions` 365 days. The prototype keeps everything.
+- Retention periods are Claude's proposal, in use but not confirmed: `events` 90 days, `checks` 30, `dns_queries` 14 (`store.DefaultRetention`). Say if any should change.
 - `rescan_host` on the subnet's network or broadcast address (`192.168.1.0`, `.255`) is accepted today, as in the prototype. The security review suggests rejecting both for prefixes shorter than /31. Say if it should.
 - Package name `netid` was the handoff's proposal and was used without confirmation. Cheap to rename now.
 - Two low findings from slice 2 stand unless told otherwise: (a) the token check has no deny-list of placeholder words such as "changeme"; (b) the ntfy URL may be plain `http` to any host, to allow a self-hosted server on the LAN.
 - No git remote is configured. `gh` is logged in as the personal account. Ask before creating a remote or pushing.
 
-Answered 2026-12-05: work-in-progress commits are acceptable at handoff (mark them `wip:` and record the failing output here). DNS source is AdGuard Home.
+Answered 2026-12-05: `actions` is never pruned; one `Prune` call removes at most 7 days of history per table (both in 0004). Work-in-progress commits are acceptable at handoff (mark them `wip:` and record the failing output here). DNS source is AdGuard Home.
 
 ## Unverified assumptions
 
@@ -73,6 +74,8 @@ Answered 2026-12-05: work-in-progress commits are acceptable at handoff (mark th
 - The gate walks the file tree, not only the Go module: gofmt and gosec read every `*.go` file. That is why the Go prototype is stored as `.txt`.
 - The per-file vet hook runs after each write, so writing a test before its code reports "undefined". That is the expected red step, not a fault.
 - Tests that assert "the error does not echo the rejected value" by substring trip on short values. Compare against the fixed message exactly, as `netid` does.
+- database/sql rolls a cancelled transaction back on its own goroutine, so the write lock can outlive the call that was cancelled by a moment. A test that opens a second raw handle straight afterwards needs `_pragma=busy_timeout(...)` or it flakes with SQLITE_BUSY (seen once in `TestCancelDuringMigrationRollsBack`, fixed).
+- `ts` columns have integer affinity but no type check: read them with `CAST(ts AS INTEGER)` when scanning into an `int64`.
 - `clock.Fake.Wait` never blocks and does not move context deadlines. A test that needs a wait interrupted partway supplies its own `Clock` (see `scriptedClock` in `internal/store` and `endsAfterFirstCheck` in `internal/clock`).
 - To prove a lint rule fires, add a throwaway package with the violation, run `go tool -modfile=tools/go.mod golangci-lint run ./...`, then delete it.
 - `.env*` files are denied to Claude for reading and writing, including `.env.example`. Put content in another file name and ask the owner to move it.

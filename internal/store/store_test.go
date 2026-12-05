@@ -787,7 +787,10 @@ func TestCancelDuringMigrationRollsBack(t *testing.T) {
 		t.Errorf("Open error = %v, want context.Canceled", err)
 	}
 
-	raw, err := sql.Open("sqlite", "file:"+path)
+	// database/sql rolls a cancelled transaction back on its own goroutine, so
+	// the lock can outlive Open's return by a moment. Every real user of the
+	// file has a busy timeout; the inspection handle needs one too.
+	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatalf("inspect database: %v", err)
 	}

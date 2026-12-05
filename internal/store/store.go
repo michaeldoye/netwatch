@@ -121,20 +121,28 @@ CREATE TABLE IF NOT EXISTS actions (
 // Store is an open Netwatch database. Create one with Open and release it
 // with Close.
 type Store struct {
-	db *sql.DB
+	db              *sql.DB
+	clk             clock.Clock
+	pruneBatch      int
+	pruneMaxBatches int
 }
 
 type options struct {
 	busyTimeout time.Duration
 	migrations  []string
-	jitter      func(time.Duration) time.Duration
+	pruneBatch  int
+	// pruneMaxBatches caps the batches Prune runs per table in one call.
+	pruneMaxBatches int
+	jitter          func(time.Duration) time.Duration
 }
 
 func defaultOptions() options {
 	return options{
-		busyTimeout: defaultBusyTimeout,
-		migrations:  migrations,
-		jitter:      randomUpTo,
+		busyTimeout:     defaultBusyTimeout,
+		migrations:      migrations,
+		pruneBatch:      defaultPruneBatch,
+		pruneMaxBatches: defaultPruneMaxBatches,
+		jitter:          randomUpTo,
 	}
 }
 
@@ -228,12 +236,12 @@ func open(ctx context.Context, path string, clk clock.Clock, opts options) (*Sto
 	db.SetMaxOpenConns(maxOpenConns)
 	db.SetMaxIdleConns(maxOpenConns)
 
-	s := &Store{db: db}
+	s := &Store{db: db, clk: clk, pruneBatch: opts.pruneBatch, pruneMaxBatches: opts.pruneMaxBatches}
 	// Each attempt is self-contained: a connection whose setup failed is
 	// discarded by the driver, and migrate re-reads the version inside its own
 	// transaction, so a retry can never apply a migration twice.
 	err = retryBusy(ctx, clk, opts, func() error {
-		return classify(s.prepare(ctx, clk, opts.migrations))
+		return classify(s.prepare(ctx, opts.migrations))
 	})
 	if err != nil {
 		// The setup error is the one worth reporting.
@@ -334,7 +342,7 @@ func tighten(f *os.File) error {
 }
 
 // prepare checks the connection really is in WAL mode and applies migrations.
-func (s *Store) prepare(ctx context.Context, clk clock.Clock, ms []string) error {
+func (s *Store) prepare(ctx context.Context, ms []string) error {
 	var mode string
 	if err := s.db.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&mode); err != nil {
 		return fmt.Errorf("check journal mode: %w", err)
@@ -342,14 +350,14 @@ func (s *Store) prepare(ctx context.Context, clk clock.Clock, ms []string) error
 	if mode != "wal" {
 		return fmt.Errorf("journal mode is %q, want wal", mode)
 	}
-	return s.migrate(ctx, clk, ms)
+	return s.migrate(ctx, ms)
 }
 
 // migrate applies every pending migration in one transaction, so a crash or a
 // failure leaves the schema exactly as it was. The transaction takes the write
 // lock when it begins, so two processes starting together cannot both apply
 // the same migration: the second waits, then finds nothing to do.
-func (s *Store) migrate(ctx context.Context, clk clock.Clock, ms []string) (err error) {
+func (s *Store) migrate(ctx context.Context, ms []string) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin migration: %w", err)
@@ -387,7 +395,7 @@ CREATE TABLE IF NOT EXISTS schema_version (
 			return fmt.Errorf("apply migration %d: %w", version, err)
 		}
 		if _, err = tx.ExecContext(ctx,
-			`INSERT INTO schema_version (version, applied_at) VALUES (?, ?)`, version, clk.Now().Unix()); err != nil {
+			`INSERT INTO schema_version (version, applied_at) VALUES (?, ?)`, version, s.clk.Now().Unix()); err != nil {
 			return fmt.Errorf("record migration %d: %w", version, err)
 		}
 	}
