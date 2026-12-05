@@ -1,14 +1,14 @@
 # Handoff
 
-Written: 2026-12-05 by Claude Code. Branch: `main`. Last commit: `feat(store): prune old history in bounded steps` (this file is part of it).
+Written: 2026-12-05 by Claude Code. Branch: `main`. Last commit: `feat(store): list devices by status` (this file is part of it).
 
 ## Next action
 
-Start slice 5 with its first behaviour, `list_devices`, using `/port-from-python list_devices`. Read `list_devices` and `since` in `reference/netwatch_mcp.py`, write the behaviour contract, then the failing test `TestListDevices` in `internal/store` for a new `(*Store).ListDevices(ctx, status)` query: statuses as a closed enum, "online" meaning seen within 10 minutes of `s.clk.Now()`, the cutoff as a placeholder (the prototype interpolates it), at most 200 rows. Decide with the contract where the enums live (`internal/netid` or beside the tools). Done means the full gate is green and the three reviewers have no blockers.
+Continue slice 5 with `get_device`, using `/port-from-python get_device`. Read `get_device` in `reference/netwatch_mcp.py` (device, its ports, last 20 events), write the behaviour contract, then the failing test `TestGetDevice` in a new `internal/store/device_test.go` for `(*Store).GetDevice(ctx, mac netid.MAC)`: refuses `!mac.IsValid()`, a fixed not-found sentinel, ports and events read with the same casts, `cleanText` and `timeFromUnix` as `ListDevices` (`internal/store/devices.go`), and the event type as a closed enum with a fuzz target. Done means the full gate is green and the three reviewers have no blockers.
 
 ## In progress
 
-Nothing. The tree is clean after the slice 4b commit.
+Nothing. The tree is clean after the `list devices` commit.
 
 Failing right now:
 
@@ -20,8 +20,8 @@ nothing failing
 
 - Quick gate: pass (verified this session)
 - Full gate: pass (verified this session, on the final tree after the review fixes)
-- Coverage: 96.7% total (`buildinfo`, `clock`, `config`, `netid` 100%, `store` 91.7%)
-- Fuzz gate (`check.sh --fuzz`): pass, ten targets: seven in `config`, two in `netid`, one in `store` (verified this session)
+- Coverage: 96.4% total (`buildinfo`, `clock`, `config`, `netid` 100%, `store` 92.3%)
+- Fuzz gate (`check.sh --fuzz`): pass, twelve targets: seven in `config`, two in `netid`, three in `store` (verified this session)
 
 ## Done
 
@@ -33,16 +33,17 @@ nothing failing
 - Slice 4, `internal/netid` and `internal/clock`: `netid.ParseMAC`, `netid.ParsePrivateAddr(s, subnet)`, `clock.Clock` with `System` and `Fake`, and `forbidigo` rules banning direct clock access. Rules and differences from the prototype: `docs/decisions/0003-validated-types-and-clock.md`. Reviewed by all three reviewers; both blockers (test gaps) fixed and each new test confirmed to fail against mutated code.
 
 - Slice 4b, retention: `(*Store).Prune(ctx, Retention)` trims `events`, `checks` and `dns_queries` in bounded steps; `actions` is never pruned. The store now keeps the clock it was opened with (`s.clk`). Limits, reasons and the requirements on the caller: `docs/decisions/0004-retention.md`. Reviewed twice by the security and resilience reviewers, once by `go-reviewer`; all blockers and should-fix findings fixed.
+- Slice 5, `list_devices` (store half): `store.ParseDeviceStatus` (closed enum, lives in `store`) and `(*Store).ListDevices(ctx, status) (devices, truncated, err)`: at most `MaxDevices` (200), `truncated` says the cap cut the list, online means seen within `OnlineWindow` (10 minutes) of the store's clock. Every string leaves through `cleanText` (valid UTF-8, no invisible or control characters, byte-capped) and every time through `timeFromUnix` (clamped to 1970–9999 so JSON encoding cannot fail). Queries cast every column in projection, filter and ordering. `Device.MAC` and `IP` are capped text, not validated types, so a malformed row in an adopted database is still shown. Reviewed by all three reviewers; the one blocker and all should-fix and medium findings in this code fixed, new tests confirmed to fail against mutated code. The security reviewer was not re-run after its own findings were fixed.
 
 ## Queue
 
 Each item is one slice. Use `/port-from-python <name>` for items 5 to 8.
 
-5. Read tools over the store (the next action starts it), then a benchmark of the read queries for the Pi: `list_devices`, `get_device`, `recent_events`, `uptime_summary`, `dns_summary`. Starts with the closed enums (status, severity, event type) in `internal/netid` or beside the tools, each with a fuzz target, and the `since(hours)` clamp on the clock. Store methods take `netid.MAC` and refuse `!IsValid()`.
+5. Read tools over the store, one behaviour at a time: `get_device` (next action), `recent_events`, `uptime_summary`, `dns_summary`, with their closed enums (severity, event type), each with a fuzz target, and the `since(hours)` clamp on the clock. Store methods that look a device up take `netid.MAC` and refuse `!IsValid()`. Then the tool layer (`internal/tools`), which owes three things from the `list_devices` security review: a byte budget on every result, tested on the marshalled worst case (`encoding/json` turns `<`, `>`, `&` into six bytes, so 200 hostile rows can reach about 900 KB); passing `truncated` on to the agent; and fixed agent-facing messages, never the wrapped SQLite errors the store returns. Then a benchmark of the read queries for the Pi.
 6. `internal/mcpserver`: transport, bearer auth (use `config.Secret.Equal`; re-assert `Token.IsSet()` at construction), Host allowlist, timeouts, graceful shutdown. Must include a test that sends a hostile `Host` header to every route, with and without a valid token, because the SDK's own localhost protection is disabled (see 0001).
 7. Acting tools (add an `actions_ts` index in a new migration for the rate-limit queries, and assert in a test that `store.MinRetention` and pruning can never affect a rate-limit window): `label_device`, then `send_alert` (`alert.Notifier`), then `rescan_host` (`scan.Runner`, nmap XML fixtures). The runner takes `PrivateAddr.Addr()` and refuses `!IsValid()` in the one function that builds argv, with a test that `PrivateAddr{}` never reaches exec. `internal/alert` needs a test that a failed request never logs or returns the raw `*url.Error`: it embeds the full ntfy URL, and the topic is a secret.
 8. `cmd/netwatch-mcp`: wiring (`clock.System{}`), health endpoint, structured logs. First real user of `internal/buildinfo`.
-9. Collector: arp-scan loop writing `devices` and `events`. It calls `Prune` under the rules in 0004 (about daily, own minimum interval, never at startup, deadline measured on the Pi, counts logged) and stamps every row from the clock, never from network data. Decide here whether all-zero, broadcast and multicast MACs are recorded, and whether `Wait`-based loop drift is acceptable or `Clock` needs a ticker.
+9. Collector: arp-scan loop writing `devices` and `events`. It must bound the `devices` table (never pruned; a host answering ARP from many spoofed MACs grows it and crowds real devices out of the 200-row list) and store only MACs that pass `netid.ParseMAC`. It calls `Prune` under the rules in 0004 (about daily, own minimum interval, never at startup, deadline measured on the Pi, counts logged) and stamps every row from the clock, never from network data. Decide here whether all-zero, broadcast and multicast MACs are recorded, and whether `Wait`-based loop drift is acceptable or `Clock` needs a ticker.
 10. Collector: ping and HTTP checks writing `checks`.
 11. Collector: DNS log import from AdGuard Home (see 0002). Confirm the query-log format with `researcher` first. Must cap rows ingested per interval (0004). Optional.
 12. `deploy/`: hardened systemd units, arm64 build with `-trimpath` and the version `-ldflags`, `docs/threat-model.md`.
@@ -85,6 +86,7 @@ Answered 2026-12-05: `actions` is never pruned; one `Prune` call removes at most
 - A test that needs separate processes re-executes the test binary (`TestHelperOpen` in `internal/store`). Under `-race` each helper takes about 0.3 s to start, so keep the rounds low.
 - The first run of the tools after a cache clean downloads and builds about 250 modules and takes a few minutes.
 - The harness blocks `nmap`, `arp-scan`, `curl`, `sudo` and force pushes, and asks before `go get`. That is intended. Tests use fakes and fixtures.
+- Never type an invisible or control character literally into a Go file (a BOM gave "illegal byte order mark"). Write `\u202e`, `\x00` and the like, and check the file after writing it.
 - GoLand has no Go SDK configured, so its diagnostics are noise. Trust the gate.
 
 ## Pointers
